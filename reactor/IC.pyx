@@ -82,6 +82,12 @@ cdef class IC:
             self.pin_orientations = dictionary[PIN_ORIENTATIONS]
         self.load_components(dictionary, pseudo) # first phase, loading to hashmap pseudo
         self.clone(pseudo) # second phase, wiring up
+        cdef str name_lower = self.custom_name.lower()
+        cdef Gate out_g
+        if ('dff' in name_lower) or ('flip' in name_lower) or ('latch' in name_lower) or ('tlat' in name_lower):
+            for out_g in self.outputs:
+                if out_g.info != NULL:
+                    out_g.info.flags |= FLAG_BOUNDARY
 
     cpdef void load_components(self, list dictionary, unordered_map[int,int]& pseudo):
         '''Instantiate the IC's internal gates and map their old locations to new ones
@@ -143,9 +149,13 @@ cdef class IC:
         '''Wire up the IC's gates into the parent circuit using the resolved location map'''
         cdef Gate gate
         cdef tuple code
+        cdef str name_lower = self.custom_name.lower()
+        cdef bint is_seq = ('dff' in name_lower) or ('flip' in name_lower) or ('latch' in name_lower) or ('tlat' in name_lower)
         for i in self.map:
             gate = <Gate>PyList_GET_ITEM(self.gate_verse, pseudo[i[LOCATION]])
             gate.clone(i, pseudo)
+            if is_seq and gate.id == IC_OUTPUT_PIN_ID and gate.info != NULL:
+                gate.info.flags |= FLAG_BOUNDARY
 
     cpdef void hide(self):
         '''Cut the IC out of the live graph — disconnects output targets and drops input registrations'''
@@ -160,10 +170,11 @@ cdef class IC:
         cdef CPP_Gate* gate_infolist = self.gate_infolist_ptr[0].data()
         for pin_out in self.outputs:
             pin_out_info = &gate_infolist[pin_out.location]
-            hitlist = pin_out_info.hitlist.data()
-            sz = pin_out_info.hitlist.size()
-            for i in range(sz):
-                hide(hitlist[i],gate_infolist, self.gate_verse)
+            hitlist = pin_out_info.hitlist.begin()
+            pend = pin_out_info.hitlist.end()
+            while hitlist < pend:
+                hide(hitlist[0], gate_infolist, self.gate_verse)
+                hitlist += 1
 
         # Disconnect inputs from external sources
         for pin_in in self.inputs:
@@ -196,10 +207,11 @@ cdef class IC:
         # Reconnect output targets via hitlist
         for pin_out in self.outputs:
             pin_out_info = &gate_infolist[pin_out.location]
-            hitlist = pin_out_info.hitlist.data()
-            sz = pin_out_info.hitlist.size()
-            for i in range(sz):
-                reveal(hitlist[i], pin_out, self.gate_verse)
+            hitlist = pin_out_info.hitlist.begin()
+            pend = pin_out_info.hitlist.end()
+            while hitlist < pend:
+                reveal(hitlist[0], pin_out, self.gate_verse)
+                hitlist += 1
 
     cpdef void reset(self):
         '''Reset all internal gates back to unknown state'''
@@ -236,8 +248,8 @@ cdef class IC:
             for pin in self.inputs:
                 targets = []
                 pin_info = &gate_infolist[pin.location]
-                p = pin_info.hitlist.data()
-                pend = p + pin_info.hitlist.size()
+                p = pin_info.hitlist.begin()
+                pend = pin_info.hitlist.end()
                 while p < pend:
                     targets.append(str(<Gate>PyList_GET_ITEM(gate_verse, p.target - gate_infolist)))
                     p += 1
@@ -253,8 +265,8 @@ cdef class IC:
                     ch_str = f"val:{pin.sources}"
                 tgt = []
                 pin_info = &gate_infolist[pin.location]
-                p = pin_info.hitlist.data()
-                pend = p + pin_info.hitlist.size()
+                p = pin_info.hitlist.begin()
+                pend = pin_info.hitlist.end()
                 while p < pend:
                     tgt.append(str(<Gate>PyList_GET_ITEM(gate_verse, p.target - gate_infolist)))
                     p += 1

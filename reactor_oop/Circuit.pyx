@@ -460,29 +460,29 @@ cdef class Circuit:
         cdef Py_ssize_t index = len(outputs)
         while index < size:
             gate = queue[index]
-            if gate.id == IC_INPUT_PIN_ID and gate.sources[0] is not None:
-                profile = (<CPP_Gate*>gate.info).hitlist.data()
-                end = profile + (<CPP_Gate*>gate.info).hitlist.size()
-                while profile != end:
-                    target = <Gate>(<CPP_Gate*>profile.target).gate
-                    target.sources[profile.index] = gate.sources[0]
-                    profile += 1
-            elif gate.id == IC_OUTPUT_PIN_ID and not (<CPP_Gate*>gate.info).hitlist.empty():
-                profile = (<CPP_Gate*>gate.info).hitlist.data()
-                end = profile + (<CPP_Gate*>gate.info).hitlist.size()
-                while profile != end:
-                    target = <Gate>(<CPP_Gate*>profile.target).gate
-                    target.sources[profile.index] = gate.sources[0]
-                    profile += 1
-            profile = (<CPP_Gate*>gate.info).hitlist.data()
-            end = profile + (<CPP_Gate*>gate.info).hitlist.size()
-            while profile != end:
-                target = <Gate>(<CPP_Gate*>profile.target).gate
-                if not target.info.scheduled:
-                    target.info.scheduled = 1
-                    queue.append(target)
-                    size += 1
-                profile += 1
+            # if gate.id == IC_INPUT_PIN_ID and gate.sources[0] is not None:
+            #     profile = (<CPP_Gate*>gate.info).hitlist.data()
+            #     end = profile + (<CPP_Gate*>gate.info).hitlist.size()
+            #     while profile != end:
+            #         target = <Gate>(<CPP_Gate*>profile.target).gate
+            #         target.sources[profile.index] = gate.sources[0]
+            #         profile += 1
+            # elif gate.id == IC_OUTPUT_PIN_ID and not (<CPP_Gate*>gate.info).hitlist.empty():
+            #     profile = (<CPP_Gate*>gate.info).hitlist.data()
+            #     end = profile + (<CPP_Gate*>gate.info).hitlist.size()
+            #     while profile != end:
+            #         target = <Gate>(<CPP_Gate*>profile.target).gate
+            #         target.sources[profile.index] = gate.sources[0]
+            #         profile += 1
+            # profile = (<CPP_Gate*>gate.info).hitlist.data()
+            # end = profile + (<CPP_Gate*>gate.info).hitlist.size()
+            # while profile != end:
+            #     target = <Gate>(<CPP_Gate*>profile.target).gate
+            #     if not target.info.scheduled:
+            #         target.info.scheduled = 1
+            #         queue.append(target)
+            #         size += 1
+            #     profile += 1
             index += 1
         cdef int pins = len(inputs) + len(outputs)
         for input_pin in inputs:
@@ -553,7 +553,7 @@ cdef class Circuit:
             if gate and (<Gate>gate).sources[0] is not None:
                 raise ValueError('Input Pin has extra sources')
         for gate in self.objlist[IC_OUTPUT_PIN_ID]:
-            if gate and (<CPP_Gate*>(<Gate>gate).info).hitlist.size() > 0:
+            if gate and (<CPP_Gate*>(<Gate>gate).info).hitlist.size > 0:
                 raise ValueError('Output Pin has extra targets')
 
         cdef IC my_ic = self.build_ic()
@@ -701,8 +701,8 @@ cdef class Circuit:
         return []
 
     cdef inline void turnoff(self, Gate gate):
-        cdef Profile* profile = (<CPP_Gate*>gate.info).hitlist.data()
-        cdef Profile* end = profile + (<CPP_Gate*>gate.info).hitlist.size()
+        cdef Profile* profile = (<CPP_Gate*>gate.info).hitlist.begin()
+        cdef Profile* end = (<CPP_Gate*>gate.info).hitlist.end()
         cdef CPP_Gate* target_info
         while profile != end:
             target_info = <CPP_Gate*>profile.target
@@ -725,18 +725,17 @@ cdef class Circuit:
             while index < end_point:
                 gate_info = <CPP_Gate*>read_queue[index]
                 gate_info.mark = 0
-                profile = gate_info.hitlist.data()
-                end = profile + gate_info.hitlist.size()
+                profile = gate_info.hitlist.begin()
+                end = gate_info.hitlist.end()
                 gate_info.output = UNKNOWN
                 while profile != end:
                     eval += 1
-                    if profile.output != UNKNOWN:
-                        target_info = <CPP_Gate*>profile.target
-                        target_info.logic -= (profile.output == target_info.seed)
-                        if target_info.output != UNKNOWN:
-                            write_queue[size] = <CPP_Gate*>target_info
-                            size += 1
-                        profile.output = UNKNOWN
+                    target_info = <CPP_Gate*>profile.target
+                    target_info.logic -= profile.logic
+                    if target_info.output != UNKNOWN:
+                        write_queue[size] = <CPP_Gate*>target_info
+                        size += 1
+                    profile.logic = 0
                     profile += 1
                 index += 1
             index = 0
@@ -760,7 +759,7 @@ cdef class Circuit:
         cdef CPP_Gate* target_info
         cdef Profile* profile
         cdef Profile* end
-        cdef Py_ssize_t new_output, profile_output, target_output
+        cdef uint8_t curr_logic, target_output, new_output
         cdef Py_ssize_t index = 0, size = 0
         cdef unsigned long long counter = 0
         cdef unsigned long long eval = 0
@@ -772,7 +771,7 @@ cdef class Circuit:
             return
 
         while end_point > 0:
-            if unlikely(counter > self.counter):
+            if unlikely(counter > wave_limit):
                 self.eval_count += eval
                 self.burn(index, end_point, read_queue, write_queue)
                 return
@@ -782,13 +781,13 @@ cdef class Circuit:
                 gate_info = read_queue[index]
                 gate_info.mark = 0
                 new_output = gate_info.output
-                profile = gate_info.hitlist.data()
-                end = profile + gate_info.hitlist.size()
-                eval += gate_info.hitlist.size()
+                profile = gate_info.hitlist.begin()
+                end = gate_info.hitlist.end()
+                eval += gate_info.hitlist.size
                 while profile < end:
-                    profile_output = profile.output
+                    curr_logic = (new_output == profile.seed)
                     target_info = profile.target
-                    target_info.logic += (new_output == target_info.seed) - (profile_output == target_info.seed)
+                    target_info.logic += curr_logic - profile.logic
                     target_output = target_info.output
                     if unlikely(new_output == UNKNOWN):
                         target_info.output = UNKNOWN
@@ -798,7 +797,7 @@ cdef class Circuit:
                     write_queue[size] = target_info
                     size += (((target_info.mark == 0) & (target_output != target_info.output)))
                     target_info.mark |= (target_output != target_info.output)
-                    profile.output = new_output
+                    profile.logic = curr_logic
                     profile += 1
             end_point = size
             size = 0
