@@ -7,13 +7,13 @@ import sysconfig
 
 # --- ARGUMENT PARSING ---
 # Consume --source-dir <name> before setuptools sees sys.argv.
-# build.sh passes either "reactor" or "reactor_oop".
+# build.sh passes "reactor".
 _source_target = "reactor"   # default
 _i = 0
 while _i < len(sys.argv):
     if sys.argv[_i] == "--source-dir":
         if _i + 1 >= len(sys.argv):
-            print("[ERROR] --source-dir requires a value (reactor | reactor_oop)")
+            print("[ERROR] --source-dir requires a value (reactor)")
             sys.exit(1)
         _source_target = sys.argv[_i + 1]
         del sys.argv[_i:_i + 2]   # strip both flag and value so setuptools ignores them
