@@ -23,16 +23,6 @@ python src/benchmark.py EPFL_large_parsed --optimize --vector 500 --warmup 10 --
 python src/benchmark.py EPFL_mammoth_parsed --optimize --vector 50 --warmup 10 --no-engine --dump 
 
 
-# 4. Topological Geometry Analysis
-python geometry.py ISCAS85 --dump
-python geometry.py ISCAS89 --dump
-python geometry.py EPFL_parsed --dump
-# python geometry.py EPFL_large_parsed --dump
-# python geometry.py EPFL_mammoth_parsed --dump
-# python geometry.py IWLS2005/itc99/ --dump
-# python geometry.py IWLS2005/opencores/ --dump
-# python geometry.py IWLS2005/faraday/ --dump
-
 # 5. Multi-Engine Hardware Profiling (Linux perf)
 # python src/perf.py iscas85 --vectors 5000
 # python src/perf.py iwls --vectors 10000 --limit 15

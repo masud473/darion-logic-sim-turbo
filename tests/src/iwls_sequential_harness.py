@@ -22,6 +22,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from reset_hold import reset_holds, hold
+
 _SCRIPT_DIR   = os.path.dirname(os.path.abspath(__file__))
 _TESTS_DIR    = os.path.dirname(_SCRIPT_DIR)
 _PROJECT_ROOT = os.path.dirname(_TESTS_DIR)
@@ -367,9 +370,12 @@ def generate_icarus_tb_iwls(v_file: str, tb_file: str, measured: int, vector_fil
     # Initialise all regs to 0
     for name, msb, lsb in port_decls['inputs']:
         tb.append(f"        {name} = 0;\n")
+    # reset asserted through the warm-up; the measured vectors hold it deasserted
+    for i, v in reset_holds(v_file, flat_inputs).items():
+        tb.append(f"        {flat_inputs[i]} = 1'b{1 - v};\n")
 
     # 50-cycle warmup: flush DFF state
-    tb.append("        // 50-cycle warmup: flush DFF state\n")
+    tb.append("        // 50-cycle warmup: flush DFF state (reset asserted)\n")
     tb.append("        repeat (50) begin\n")
     if clock_port_name:
         tb.append(f"            {clock_port_name} = 0; #1;\n")
@@ -428,9 +434,10 @@ def run_icarus_harness_iwls(v_file: str, vectors: int, warmup: int,
             logical_count = min(logical_count, 1000)
 
         rng = random.Random(42)
+        holds = reset_holds(v_file, flat_inputs)   # reset is held deasserted, never randomized
         physical_vectors = []
         for _ in range(logical_count):
-            base_vec = [rng.randint(0, 1) for _ in range(len(flat_inputs))]
+            base_vec = hold([rng.randint(0, 1) for _ in range(len(flat_inputs))], holds)
             if clock_idx != -1:
                 setup = list(base_vec)
                 setup[clock_idx] = 0
@@ -443,9 +450,11 @@ def run_icarus_harness_iwls(v_file: str, vectors: int, warmup: int,
 
         measured = len(physical_vectors)
 
+        # $readmemb numbers bits from the right and the testbench reads test_vectors[i][idx], so bit idx is
+        # written at position len-1-idx (left to right, the clock and reset landed on the mirrored input)
         with open(vector_file, 'w', encoding='utf-8') as f:
             for vec in physical_vectors:
-                f.write("".join(str(v) for v in vec) + "\n")
+                f.write("".join(str(v) for v in reversed(vec)) + "\n")
 
         generate_icarus_tb_iwls(v_file, tb_file, measured, vector_file, use_vpi_timer=use_vpi)
 
@@ -605,10 +614,19 @@ def generate_verilator_tb_iwls(v_file: str, tb_file: str, module_name: str, port
     tb.append("        while (!line.empty() && (line.back() == '\\r' || line.back() == ' ')) line.pop_back();")
     tb.append('        if (!line.empty()) vectors.push_back(line);')
     tb.append('    }')
-    tb.append('    // Warmup 50 cycles (inputs = 0, alternating clock)')
+    tb.append('    // Warmup 50 cycles (inputs = 0 except reset asserted, alternating clock)')
     for name, msb, lsb in port_decls['inputs']:
         c_name = cpp_ident(name)
         tb.append(f'    vl_clear(top->{c_name});')
+    # reset asserted through the warm-up; the measured vectors hold it deasserted
+    for i, v in reset_holds(v_file, flat_inputs).items():
+        nm = flat_inputs[i]
+        if '[' in nm:   # bit of a bus
+            base, bit = nm.split('[')[0].strip(), int(nm.split('[')[1].rstrip(']'))
+            if v == 0:
+                tb.append(f'    top->{cpp_ident(base)} |= (1ULL << {bit});')
+        else:
+            tb.append(f'    top->{cpp_ident(nm)} = {1 - v};')
 
     c_clock_name = cpp_ident(clock_port_name) if clock_port_name else ""
     tb.append('    for (int w = 0; w < 50; ++w) {')
@@ -703,9 +721,10 @@ def run_verilator_harness_iwls(v_file: str, vectors: int, warmup: int,
         logical_count = max(vectors - warmup, 1)
 
         rng = random.Random(42)
+        holds = reset_holds(v_file, flat_inputs)   # reset is held deasserted, never randomized
         physical_vectors = []
         for _ in range(logical_count):
-            base_vec = [rng.randint(0, 1) for _ in range(len(flat_inputs))]
+            base_vec = hold([rng.randint(0, 1) for _ in range(len(flat_inputs))], holds)
             if clock_idx != -1:
                 setup = list(base_vec)
                 setup[clock_idx] = 0

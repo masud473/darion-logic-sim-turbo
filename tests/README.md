@@ -28,7 +28,6 @@ Pin every timing run to one core (`taskset -c 2`), run nothing else at the same 
 | `ablation_eval.py` | SIMA against `switch(type)`, UI-queue cost, API latency, netlist export, `--layouts` (mode against sort order) |
 | `ablation_layout.cpp` | standalone C++ layout harness (variants a to g; options in its header) |
 | `cache_test.py`, `cache_perf.py` | synthetic chain and tree sweeps with PMU counters; `cache_perf.py --from-json` re-plots a stored result |
-| `geometry.py` | topology statistics |
 | `CLI.py` | interactive terminal menu |
 | `src/iscas89_sequential_harness.py`, `iwls_sequential_harness.py` | reference testbench generators |
 | `../scripts/{iscas,iwls,epfl}_parser.py` | netlist to Darion JSON (benchmark tooling only) |

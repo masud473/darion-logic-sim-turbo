@@ -83,7 +83,8 @@ class UniversalLoader:
         self.dff_crct = None
 
         # Try to locate DFF.json just in case this is a sequential circuit
-        for p in [os.path.join(_TESTS_DIR, "DFF.json"), os.path.join(_SCRIPT_DIR, "DFF.json"), os.path.join(_PROJECT_ROOT, "DFF.json"), "DFF.json"]:
+        # gate-level flop first: the macro flops (DFF.json / DFFSR.json) are still under construction
+        for p in [os.path.join(_SCRIPT_DIR, "DFF_gate.json"), os.path.join(_TESTS_DIR, "DFF.json"), os.path.join(_SCRIPT_DIR, "DFF.json"), os.path.join(_PROJECT_ROOT, "DFF.json"), "DFF.json"]:
             if os.path.exists(p):
                 try:
                     self.dff_crct = self.circuit.get_ic(p)

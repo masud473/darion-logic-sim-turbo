@@ -46,3 +46,9 @@ tests/*/
 !tests/src/
 
 CLAUDE.md
+
+# local experiments: scripts, scratch engine builds and raw data (kept on disk, not in git)
+/scratch/
+
+# papers belong to their publishers; the list in research/papers/README.md is kept
+/research/papers/*.pdf

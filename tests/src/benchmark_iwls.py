@@ -55,6 +55,8 @@ def send_perf_ctrl(cmd):
     except Exception:
         pass
 
+from reset_hold import reset_holds, hold   # tests/src is on sys.path (above)
+
 try:
     from iwls_sequential_harness import (
         run_icarus_harness_iwls,
@@ -123,6 +125,8 @@ class IWLSVerilogRunner:
 
         # Load DFF.json from common locations
         for p in [
+            # gate-level flop first: the macro flops (DFF.json / DFFSR.json) are still under construction
+            os.path.join(_SCRIPT_DIR, "DFFSR_gate.json"),
             os.path.join(_TESTS_DIR, "DFFSR.json"),
             os.path.join(_SCRIPT_DIR, "DFFSR.json"),
             os.path.join(_PROJECT_ROOT, "tests", "DFFSR.json"),
@@ -160,6 +164,13 @@ class IWLSVerilogRunner:
             if hasattr(self.circuit, 'toggle'):
                 target = self.const_0_node if (self.is_oop or not self.is_reactor) else self.const_0_node.location
                 self.circuit.toggle(target, self.const.LOW)
+
+    def _reset_holds(self):
+        """{index into input_vars: deasserted value} for every reset input (see reset_hold.py)."""
+        if not hasattr(self, '_holds'):
+            names = [getattr(v, 'custom_name', '') or getattr(v, 'codename', '') for v in self.input_vars]
+            self._holds = reset_holds(self.filepath, names)
+        return self._holds
 
     def _find_clock_var(self):
         """Return the clock variable node, prioritizing the dominant clock driving the most flip-flops."""
@@ -866,11 +877,14 @@ class IWLSVerilogRunner:
         has_c1 = getattr(self, 'const_1_node', None) is not None
         has_c0 = getattr(self, 'const_0_node', None) is not None
 
+        holds = self._reset_holds()
         for i in range(count):
             batch = []
-            for var_node in self.input_vars:
+            for k, var_node in enumerate(self.input_vars):
                 if var_node is clock_var:
                     val = self.const.HIGH if (i % 2 == 1) else self.const.LOW
+                elif k in holds:   # reset asserted through the flush
+                    val = self.const.LOW if holds[k] else self.const.HIGH
                 else:
                     val = self.const.LOW
                 batch.append((var_node if is_oop else var_node.location, val))
@@ -890,8 +904,9 @@ class IWLSVerilogRunner:
         logical_count = max(vectors - warmup, 1)
 
         _rng = random.Random(42)
+        holds = self._reset_holds()   # reset is held deasserted, never randomized
         measured_raw = [
-            [_rng.randint(0, 1) for _ in range(len(self.input_vars))]
+            hold([_rng.randint(0, 1) for _ in range(len(self.input_vars))], holds)
             for _ in range(logical_count)
         ]
 
@@ -899,7 +914,7 @@ class IWLSVerilogRunner:
         if warmup > 0:
             warmup_rng = random.Random(1337)
             warmup_raw = [
-                [warmup_rng.randint(0, 1) for _ in range(len(self.input_vars))]
+                hold([warmup_rng.randint(0, 1) for _ in range(len(self.input_vars))], holds)
                 for _ in range(warmup)
             ]
 

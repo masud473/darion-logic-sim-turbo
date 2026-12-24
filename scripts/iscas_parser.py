@@ -34,6 +34,8 @@ class ISCASVerilogRunner:
         
         # Load DFF.json or DFFSR.json from common locations
         for p in [
+            # gate-level flop first: the macro flops (DFF.json / DFFSR.json) are still under construction
+            os.path.join(_PROJECT_ROOT, "tests", "src", "DFF_gate.json"),
             os.path.join(_SCRIPT_DIR, "DFF.json"),
             os.path.join(_PROJECT_ROOT, "tests", "src", "DFF.json"),
             os.path.join(_PROJECT_ROOT, "DFF.json"),

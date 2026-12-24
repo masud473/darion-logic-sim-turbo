@@ -51,6 +51,7 @@ import Circuit    # noqa: E402
 import iwls_sequential_harness as H   # noqa: E402
 import verifier_iwls as V             # noqa: E402
 import benchmark_iwls as B            # noqa: E402
+from reset_hold import reset_holds, hold, assert_reset   # noqa: E402
 
 DFF_RE = re.compile(r"\b(S?DFF\w*)\s+(\\\S+|\w+)\s*\((.*?)\)\s*;", re.S)
 
@@ -95,25 +96,24 @@ def make_state_netlist(src, dst):
 # --------------------------------------------------------------------------------------
 # stimulus (same warmup as verifier_iwls.py)
 # --------------------------------------------------------------------------------------
-def make_vectors(n_in, clk_idx, rst_idx, rst_deassert, logical, stim, seed=42, extra_clks=()):
+def make_vectors(n_in, clk_idx, holds, logical, stim, seed=42, extra_clks=()):
     """extra_clks (--all-clocks): secondary clock inputs. Each logical cycle becomes one data vector
     with every clock low, then per clock one vector with only that clock high and one with it low
     again, so no rising or falling clock edge (negedge flops, inverted clocks) shares a step with a
-    data change or another clock's edge. Empty = the original single-clock stimulus."""
-    rst_assert = 1 - rst_deassert
+    data change or another clock's edge. Empty = the original single-clock stimulus.
+    holds: {input index: deasserted value} for every reset input (tests/src/reset_hold.py). Reset is
+    asserted in warm-up vectors 1-9 and held deasserted afterwards, in both stimulus kinds: a random
+    reset leaves the circuit in reset half the time and races the clock in gate-level flops."""
     clks = [clk_idx] + list(extra_clks)
     phys = []
     for i in range(50):
         w = [0] * n_in
         if i == 0:
-            if rst_idx != -1:   # reset inactive first, so asserting it is an edge for edge-triggered async set/reset
-                w[rst_idx] = rst_deassert
+            hold(w, holds)   # reset inactive first, so asserting it is an edge for edge-triggered async set/reset
         elif i < 10:
-            if rst_idx != -1:
-                w[rst_idx] = rst_assert
+            assert_reset(w, holds)
         else:
-            if rst_idx != -1:
-                w[rst_idx] = rst_deassert
+            hold(w, holds)
             if clk_idx != -1:
                 j = i - 10
                 w[clks[(j // 2) % len(clks)]] = j % 2
@@ -127,8 +127,7 @@ def make_vectors(n_in, clk_idx, rst_idx, rst_deassert, logical, stim, seed=42, e
             for i in range(n_in):
                 if i not in clks and rng.random() < 0.1:
                     cur[i] ^= 1
-            if rst_idx != -1:
-                cur[rst_idx] = rst_deassert
+        hold(cur, holds)
         if not extra_clks:
             for clk in (0, 1):
                 v = list(cur)
@@ -150,7 +149,23 @@ def make_vectors(n_in, clk_idx, rst_idx, rst_deassert, logical, stim, seed=42, e
 # --------------------------------------------------------------------------------------
 # references: raw line strings (no giant nested lists)
 # --------------------------------------------------------------------------------------
-def run_icarus(vfile, phys):
+def zero_init_gsclib(src, dst):
+    """Copy of the cell library whose sequential primitives (udp_dff, udp_tlat, udp_rslat) start at 0, the
+    state Darion and Verilator (2-state, no random reset) start from, so Icarus has no power-up X to skip."""
+    s = open(src, encoding="utf-8").read()
+    n = 0
+    for name in ("udp_dff", "udp_tlat", "udp_rslat"):
+        a = s.index(f"primitive {name}")
+        b = s.index("table", a)
+        decl = s.index("reg    out;", a, b) + len("reg    out;")
+        s = s[:decl] + "\n   initial out = 1'b0;" + s[decl:]
+        n += 1
+    assert n == 3
+    open(dst, "w", encoding="utf-8").write(s)
+    return dst
+
+
+def run_icarus(vfile, phys, init_zero=False):
     base = os.path.splitext(vfile)[0]
     tb, vvp, vec, out = base + "_tb.v", base + ".vvp", base + "_in.txt", base + "_out.txt"
     open(vec, "w").write("\n".join("".join(map(str, reversed(v))) for v in phys) + "\n")
@@ -166,6 +181,9 @@ def run_icarus(vfile, phys):
             text = text[:m.start()] + "\n".join(parts) + '\n$fwrite(outfile, "\\n");\n' + text[m.end():]
             open(tb, "w").write(text)
     gsc = H.find_gsclib_path(vfile)
+    if init_zero:
+        assert not os.environ.get("DARION_GLS_FLOPS"), "--init-zero needs the UDP flop library, not --gls-flops"
+        gsc = zero_init_gsclib(gsc, base + "_gsclib_zero.v")
     subprocess.run(["iverilog", "-o", vvp, gsc, vfile, tb], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     subprocess.run(["vvp", vvp], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return [l.strip().lower() for l in open(out).read().splitlines() if l.strip()]
@@ -659,18 +677,23 @@ def case_study(cycles, seed, max_tries=60):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def compare(got, ref, start, four_state):
-    """Return (mismatches, bits compared, X bits skipped, first mismatch, set of mismatching columns)."""
+def compare(got, ref, start, four_state, mask=None):
+    """Return (mismatches, bits compared, X bits skipped, first mismatch, set of mismatching columns).
+    mask: rows (Icarus's trace) whose "x" bits are skipped in both traces; the comparison ends with the mask."""
     mism = x_skipped = compared = 0
     first = None
     cols = set()
-    for t in range(start, min(len(got), len(ref))):
+    end = min(len(got), len(ref)) if mask is None else min(len(got), len(ref), len(mask))
+    for t in range(start, end):
         g, rf = got[t], ref[t]
+        mrow = None if mask is None else mask[t]
         if g == rf:
-            compared += len(g)
+            nx = 0 if mrow is None else mrow.count("x")
+            compared += len(g) - nx
+            x_skipped += nx
             continue
         for i, (a, b) in enumerate(zip(g, rf)):
-            if four_state and b == "x":
+            if (four_state and b == "x") or (mrow is not None and mrow[i] == "x"):
                 x_skipped += 1
                 continue
             compared += 1
@@ -693,6 +716,9 @@ def main():
     ap.add_argument("--suite", default="itc99")
     ap.add_argument("--case-study", action="store_true", help="tv80: locate one injected bug with Darion's API and with an Icarus VCD workflow")
     ap.add_argument("--seed", type=int, default=1, help="--case-study: seed for choosing the injected bug")
+    ap.add_argument("--no-x-mask", action="store_true", help="compare Darion with Verilator on every bit, also where Icarus is X (power-up dependent bits then count as mismatches)")
+    ap.add_argument("--init-zero", action="store_true", help="Icarus flops and latches start at 0 (as in Darion and Verilator) instead of X, so no state bit is skipped")
+    ap.add_argument("--vec-seed", type=int, default=42, help="seed for the random stimulus vectors (state verification)")
     ap.add_argument("--no-verilator", action="store_true", help="skip the Verilator reference (e.g. when its build fails on a large state netlist); compare against Icarus only")
     ap.add_argument("--all-clocks", action="store_true", help="drive every primary input that clocks a flop as a clock, each in its own step (multi-clock designs)")
     ap.add_argument("--gls-flops", action="store_true", help="Icarus and Verilator compile the cell library with Darion's gate-level flop and mux cells (same netlist)")
@@ -715,8 +741,7 @@ def main():
         flops = make_state_netlist(src, vfile)
         shutil.copy(src.replace(".v", ".json"), os.path.join(work, args.circuit + ".json"))
         module, ports, flat_in, flat_out, clk_idx, _ = H.parse_iwls_ports(src)
-        rst_idx, _, active_low = H.find_reset_port(flat_in)
-        deassert = 1 if active_low else 0
+        holds = reset_holds(src, flat_in)
         n_out = len(flat_out)
         names = list(flat_out) + list(flops)
         extra = []
@@ -726,40 +751,66 @@ def main():
         print(f"{args.circuit}: {len(flops)} flops exposed, {n_out} primary outputs, stim={args.stim}"
               + (f", clocks {[flat_in[i] for i in [clk_idx] + extra]}" if args.all_clocks else ""))
 
-        phys = make_vectors(len(flat_in), clk_idx, rst_idx, deassert, args.logical, args.stim, extra_clks=extra)
+        phys = make_vectors(len(flat_in), clk_idx, holds, args.logical, args.stim, seed=args.vec_seed, extra_clks=extra)
         start = 50
+        failed = False
+
+        def check_len(label, got, expected):
+            # a short trace would otherwise pass: compare() only walks the rows both traces have
+            nonlocal failed
+            if len(got) != expected:
+                failed = True
+                print(f"    TRUNCATED: {label} returned {len(got)} vectors, expected {expected}; the missing ones were not compared")
+
+        print(f"  stimulus seed {args.vec_seed}" + (", Icarus flops start at 0" if args.init_zero else ""))
         ic_phys = phys[: 50 + (2 if not extra else 1 + 2 * (1 + len(extra))) * args.ic_logical]
         results = {}
         for mode in ("simulate", "compile"):
             t = time.time()
             rows, no = run_darion(os.path.join(ROOT, "tests", "IWLS2005", args.suite, args.circuit + ".v"), phys, flops, mode)
             results[mode] = rows
+            check_len(f"rx-{'prop' if mode == 'simulate' else 'sweep'}", rows, len(phys))
             print(f"  rx-{'prop' if mode == 'simulate' else 'sweep'}: {len(rows)} vectors in {time.time()-t:.1f}s")
+
+        ic = None
+        if args.ic_logical:
+            t = time.time()
+            ic = run_icarus(vfile, ic_phys, args.init_zero)
+            xfrac = sum(r[n_out:].count("x") for r in ic[start:]) / max(1, sum(len(r) - n_out for r in ic[start:]))
+            xout = sum(r[:n_out].count("x") for r in ic[start:]) / max(1, n_out * len(ic[start:]))
+            check_len("icarus", ic, len(ic_phys))
+            print(f"  icarus reference: {len(ic)} vectors in {time.time()-t:.1f}s; X after warmup: {xfrac*100:.2f}% of flop bits, {xout*100:.2f}% of output bits")
+            for mode, rows in results.items():
+                mism, cmpd, xs, first, cols = compare(rows[: len(ic)], ic, start, True)
+                failed |= mism > 0
+                print(f"    rx-{'prop' if mode == 'simulate' else 'sweep'} vs Icarus: {cmpd:,} bits compared, {xs:,} X bits skipped, {mism} mismatches in {len(cols)} column(s) {sorted(names[c] for c in cols)[:5]}")
 
         vl = None
         if not args.no_verilator:
             t = time.time()
             vl = run_verilator(vfile, phys, args.verilator_udp)
             print(f"  verilator reference: {len(vl)} vectors in {time.time()-t:.1f}s")
+            check_len("verilator", vl, len(phys))
+            # Icarus decides which bits are comparable: where it is X (power-up dependent) neither Darion nor Verilator
+            # is compared. Without an Icarus trace, or with --no-x-mask, every bit is compared.
+            mask = ic if (ic is not None and not args.no_x_mask) else None
+            if mask is not None and len(vl) > len(mask):
+                print(f"    note: Verilator vectors {len(mask)}..{len(vl) - 1} lie beyond the Icarus window and are not compared "
+                      f"(no X map there; use --ic-logical {args.logical} to cover them)")
             for mode, rows in results.items():
-                mism, cmpd, xs, first, cols = compare(rows, vl, start, False)
-                print(f"    rx-{'prop' if mode == 'simulate' else 'sweep'} vs Verilator: {cmpd:,} bits compared, {mism} mismatches in {len(cols)} column(s) {sorted(names[c] for c in cols)[:5]}")
-
-        if args.ic_logical:
-            t = time.time()
-            ic = run_icarus(vfile, ic_phys)
-            xfrac = sum(r[n_out:].count("x") for r in ic[start:]) / max(1, sum(len(r) - n_out for r in ic[start:]))
-            xout = sum(r[:n_out].count("x") for r in ic[start:]) / max(1, n_out * len(ic[start:]))
-            print(f"  icarus reference: {len(ic)} vectors in {time.time()-t:.1f}s; X after warmup: {xfrac*100:.2f}% of flop bits, {xout*100:.2f}% of output bits")
-            for mode, rows in results.items():
-                mism, cmpd, xs, first, cols = compare(rows[: len(ic)], ic, start, True)
-                print(f"    rx-{'prop' if mode == 'simulate' else 'sweep'} vs Icarus: {cmpd:,} bits compared, {xs:,} X bits skipped, {mism} mismatches in {len(cols)} column(s) {sorted(names[c] for c in cols)[:5]}")
-            if vl is not None:
+                mism, cmpd, xs, first, cols = compare(rows, vl, start, False, mask)
+                failed |= mism > 0
+                print(f"    rx-{'prop' if mode == 'simulate' else 'sweep'} vs Verilator{' (Icarus X bits skipped)' if mask is not None else ''}: "
+                      f"{cmpd:,} bits compared, {xs:,} skipped, {mism} mismatches in {len(cols)} column(s) {sorted(names[c] for c in cols)[:5]}")
+            if ic is not None:
                 mism, cmpd, xs, first, cols = compare(vl[: len(ic)], ic, start, True)
-                print(f"    (reference check) Verilator vs Icarus: {mism} mismatches in {len(cols)} column(s) {sorted(names[c] for c in cols)[:5]}")
+                print(f"    (reference check) Verilator vs Icarus: {mism} mismatches in {len(cols)} column(s) {sorted(names[c] for c in cols)[:5]}"
+                      + ("   WARNING: the two references disagree on bits Icarus determines" if mism else ""))
+        print(f"  RESULT: {'FAIL' if failed else 'PASS'}")
+        return 1 if failed else 0
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

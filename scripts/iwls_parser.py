@@ -62,6 +62,8 @@ class IWLSVerilogRunner:
 
         # Load DFFSR.json or DFF.json from common search locations
         dff_candidates = [
+            # gate-level flop first: the macro flops (DFF.json / DFFSR.json) are still under construction
+            os.path.join(_PROJECT_ROOT, "tests", "src", "DFFSR_gate.json"),
             os.path.join(_SCRIPT_DIR, "DFFSR.json"),
             os.path.join(_PROJECT_ROOT, "tests", "src", "DFFSR.json"),
             os.path.join(_PROJECT_ROOT, "tests", "DFFSR.json"),

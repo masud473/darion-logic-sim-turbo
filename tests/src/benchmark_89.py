@@ -138,6 +138,8 @@ class SequentialVerilogRunner:
         if dff_file:
             candidates.append(dff_file)
         candidates.extend([
+            # gate-level flop first: the macro flops (DFF.json / DFFSR.json) are still under construction
+            os.path.join(_SCRIPT_DIR, "DFF_gate.json"),
             os.path.join(_SCRIPT_DIR, "DFF.json"),
             os.path.join(_TESTS_DIR, "DFF.json"),
             os.path.join(_PROJECT_ROOT, "tests", "src", "DFF.json"),

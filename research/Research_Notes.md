@@ -20,9 +20,11 @@ This file explains the ideas behind the measurements in `Claims.md`, what each r
 
 **Earlier statement of the goal.** ESCAPE (Fleurkens, PhD thesis, TU Eindhoven 1996) argued that an interactive design and simulation system need not cost simulator performance; it embedded an event-driven simulator in an editor with incremental model updates and an API. Darion addresses the same goal at gate level on current hardware, with a data-oriented engine, SIMA, a live-size oscillation budget and the sweep schedule, and with a measured observation cost.
 
-**Measured position.** The engine loads netlists in milliseconds and exposes every gate. Its throughput is a fixed factor below a compiled simulator. After the Verilator library correction (2026-10-22, Claim 9), Verilator is faster on all 88 master-test circuits, with suite geomeans of 7.0x on ITC99, 13.3x on OpenCores, 10.0x on DMA and 9-16x on ISCAS85, ISCAS89 and EPFL (`rx-sweep` is 11x behind on EPFL large). On the sequential suites part of this gap is the flop model: Darion simulates each flop as 10 gates (or as a macro), Verilator as one behavioural register. A same-netlist comparison with gate-level flops in Icarus and Verilator is in progress (`TODO.md`). Earlier figures ("within a small factor", Darion ahead on b17, b18, b19 and vga_lcd) came from Verilator's blocking lowering of the library flops and were replaced.
+**Goal and gap (author's goal, checked against the literature 2026-12-23).** Bridge visual simulators, which can be edited while running but are not measured against fast simulators, and compiled simulators, which are fast but rebuild after an edit. The gap, what fills it and what does not: `Related_Works.md` 0.6.
 
-**Statements the data does not support.** Darion being faster than Verilator in any form; timing accuracy against real hardware (the delay model is exact for its own definition and is not calibrated to a cell library); anything about multithreaded Verilator (not tested); and the earlier "low switching activity" and "code footprint" explanations of a large-netlist lead (no such lead exists with the corrected model).
+**Measured position.** The engine loads netlists in milliseconds and exposes every gate. Its throughput is a fixed factor below a compiled simulator. Verilator is faster on all 88 master-test circuits, with suite geomeans of 7.0x on ITC99, 13.3x on OpenCores, 10.0x on DMA and 9-16x on ISCAS85, ISCAS89 and EPFL (`rx-sweep` is 11x behind on EPFL large). On the sequential suites part of this gap is the flop model: Darion simulates each flop as 10 gates (or as a macro), Verilator as one behavioural register. The same-netlist comparison with gate-level flops was run on 2026-12-20 (57 sequential circuits, same stimulus; `Sweep_Methods.md` section 6): there Darion is level with Verilator overall (1.01x geomean) and ahead above 30k gates (1.69x; b18/b19 5.7-7.3x), because Verilator must iterate the flops' NAND loops. With each simulator's own flop model Verilator stays 6.2x faster on all rows.
+
+**Statements the data does not support.** Darion being faster than Verilator in any form; timing accuracy against real hardware (the delay model is exact for its own definition and is not calibrated to a cell library); anything about multithreaded Verilator (not tested).
 
 ---
 
@@ -38,9 +40,9 @@ This file explains the ideas behind the measurements in `Claims.md`, what each r
 **Supported results that are not new in themselves:** the data-oriented engine (enabled by SIMA); state-level correctness against Icarus and Verilator, including a CPU program; near-zero observation cost and the bug-localisation case study; the Verilator reference problem (blocking lowering of UDP flops) and the corrected speed comparison; millisecond turnaround; breadth up to 420k gates; native-flop evidence for macros.
 
 **Other results (no re-runs):**
-- **Sweep (Claim 5).** The only preprocessing is one O(V+E) topological sort, which places cyclic groups contiguously when it stalls; there is no loop analysis. Sequential ICs are cut at their output boundary (currently by name). Loops are detected at runtime by one index comparison and handed to the event-driven engine. That path is non-fatal for oscillation, and nothing has to be re-analysed after an edit. The index comparison is LECSIM's (1988/1990: insertion into an already-scanned level sets an `unstable` flag). LECSIM needs DFS SCC detection and feedback-path breaking before it can levelize, answers a back edge with a repeated full pass under a fixed cap (2^m+1 or a user limit), and must recompile after every edit. EPICS also needs static SCCs; Verilator stops with a fatal error. Event-driven simulation does not need loop analysis (Ulrich 1969 says so explicitly) and levelized simulation does; the sweep keeps levelized order without the analysis by falling back to event-driven evaluation on back edges. Verified with a live ring in b15 and b19 (0 mismatches). It also does 200x fewer evaluations than propagate on hyp and accounts for the c6288 result; it is a second engine mode in the same structure.
-- **Turnaround (Claim 8).** Holds on every suite. The trade-off itself (a fixed engine loading data, first results far sooner, small speed cost) is Maurer's 1996 argument, so it is reported as a measurement at current scale. Claim 9's earlier crossover and code-footprint explanation were measured against Verilator's blocking-UDP flop model; with the corrected model Verilator is ahead on all 88 circuits (2026-10-22).
-- **Native flops (Claim 12):** 2.2-5.1x over gate-level flops and 0 mismatches; the evidence base for macros.
+- **Sweep (Claim 5).** Today's sweep needs only one topological sort; changes that point backward are found at run time and handed to the event-driven engine. That run-time test is LECSIM's. It does 200x fewer evaluations than `propagate` on hyp. It is wrong on some self-clearing counters and latch-gated flops, and its replacement, which does analyse loops, is the next task (`Sweep_Methods.md` section 18).
+- **Turnaround (Claim 8).** Holds on every suite. The trade-off itself (a fixed engine loading data, first results far sooner, small speed cost) is Maurer's 1996 argument, so it is reported as a measurement at current scale.
+- **Native flops (Claim 12):** macro flops are 1.5-1.7x faster than gate-level flops, with 0 mismatches.
 - **Claims 10 and 11** are supporting evidence, not speed claims: 10 supports the sweep (the 1,756x figure against Icarus is a single-circuit maximum); 11 is the OOP IPC drop (4.04 to 0.26) against about 4.7 for the flat engines, supporting Claim 13.
 - **Claims 4 and 6:** the 24-byte record and inertial delay.
 - **Retyping (Claim 2):** a bug found by the exhaustive suite and fixed; not a user feature.
@@ -57,7 +59,13 @@ This file explains the ideas behind the measurements in `Claims.md`, what each r
 
 ### 2.2 The gate representation (SIMA, Claim 1)
 Every gate is the same 24-byte struct. `logic` is a running count of inputs equal to the gate's `seed` (0 for AND/NAND/NOT-style, 1 for OR/NOR/XOR/XNOR/BUF). One rule evaluates all types: `output = bool(logic & mask) ^ invert`. `mask = 0xFF` asks "is the count non-zero" (existential), `mask = 1` asks "is the count odd" (parity). Each fan-out edge (`Profile`, 16 B) caches the target's seed and the last contribution, so a source changing updates the target's counter in O(1) without reading its other inputs.
-- **Novelty (superseded by "What SIMA really is" below; kept for the citation list):** the counting idea is classical (input counting, 1970s–1990) and close prior art exists (Maurer's US patents 5,856,933 and 6,131,081, and his ICCAD 2000 paper on event-driven simulation without conditionals: counting of dominant inputs, deferred output inversion, XOR/XNOR by change events, eight gate types). The new element is the uniform arithmetic formulation, its verification and the measured effect against a type switch, not the algorithm; Maurer's work is the closest prior art.
+  | Gate | Seed (what is counted) | Mask | Invert |
+  |---|---|---|---|
+  | AND / NAND | 0 (zeros) | 0xFF | 1 / 0 |
+  | OR / NOR | 1 (ones) | 0xFF | 0 / 1 |
+  | XOR / XNOR | 1 (ones) | 0x01 (odd?) | 0 / 1 |
+  | NOT / BUF | 0 / 1 | 0xFF | 0 / 0 |
+
 - **Why it matters for performance:** there is no per-type branch to mispredict. That is the whole point of the ablation below.
 
 **What SIMA is (2026-10-21).** The new element is the formulation, not the idea of counting.
@@ -99,7 +107,7 @@ The engine's work is "visit an edge": read the profile, update the target's coun
 | D | The gap is mostly dispatch + evaluation rule, not layout | ablation harness on synthetic AND on 24 real netlists (ITC99, ISCAS85, EPFL, OpenCores); harness ratio correlates r=0.89 with the full-engine cycle ratio but underestimates it by ~0.25 (Section 4) | Strong on ranking, moderate on magnitude | "attributed; the harness gives a lower bound on the dispatch/rule share" | "layout does not matter" (it does when placement is scattered / exceeds cache) |
 | E | UI coupling costs the engine nothing | visual-queue active vs blind: 0.995–1.004x; drain 0.2–0.7 ms; API latency 0.25–0.34 us median per toggle, worst seen 0.69 ms on 356k gates | Strong for the engine side | "decoupling is free on the engine side; interaction latency is far below a frame" | anything about rendering cost (not measured) |
 | F | Turnaround advantage | all suites: load faster than Icarus compile on 88/88 circuits (2.4–27x) and than a Verilator build on 87/87 (143–22,455x); ITC99: Verilator build 6–161 s versus Darion load 10–554 ms (JSON, plus 1–118 ms `optimize()`), ~90x including parse on b19. The load builds the full inspectable DESIGN-mode circuit; the price is memory: median 4.2x Verilator's (16–113x on the largest designs), and more than Icarus on the combinational suites (49 of 88 circuits). Prior art for the trade-off: Maurer 1996, LECSIM | Strong as a measurement, not new as an idea | "no compile step; the loaded circuit is immediately inspectable; costs several times Verilator's resident memory" | headline 237x/1,756x without qualifiers; "uses less memory than Icarus" in general |
-| G | Throughput vs Verilator | Verilator faster on all 88 master-test circuits once its flop model is correct (ITC99 2.6-15x, OpenCores 5.2-42x, DMA 10x; combinational suites 9-16x); the earlier Darion leads on b17, b18, b19 and vga_lcd came from Verilator's blocking lowering of the library UDP flops (Claim 9, 2026-10-22) | Strong (as positioning) | "a fixed factor behind a compiled simulator, while interactive and loading in milliseconds"; state that on sequential suites Darion simulates gate-level flops and Verilator behavioural registers | "faster than Verilator"; "crossover"; "because of low activity"/"code footprint" |
+| G | Throughput vs Verilator | Verilator faster on all 88 master-test circuits once its flop model is correct (ITC99 2.6-15x, OpenCores 5.2-42x, DMA 10x; combinational suites 9-16x) | Strong (as positioning) | "a fixed factor behind a compiled simulator, while interactive and loading in milliseconds"; state that on sequential suites Darion simulates gate-level flops and Verilator behavioural registers | "faster than Verilator"; "crossover"; "because of low activity"/"code footprint" |
 | H | Delay model | exact for its linear load model, 156 gate/fan-in/fan-out combos, independent oracle + Icarus with same #delays | Strong within scope | "exact for its model, not calibrated" | "accurate to real hardware" |
 
 Statements with weak or no support: the 1,756x figure against Icarus (a single-circuit maximum), IPC 4+ as a result (not supported on real circuits), the low-activity explanation (not supported by the measured activity), "single cycle" evaluation and "lockless" wording.
@@ -119,7 +127,7 @@ Same gate-level netlists, each vector fully settled. Digital 0.31 is driven dire
 | EPFL bar | 108.0 | 14.45 | 7.5x | 17.7 | 6.1x |
 | EPFL arbiter | 415 (351 on 4 cores) | 38.4 | 10.8x | 37.2 | 11.2x |
 
-Darion through its API is 4.2 to 10.8x faster than Digital's engine in propagate mode on these seven combinational circuits (3.6 to 11x in sweep mode, 80x on the c6288 multiplier, where nearly every gate switches every vector). An earlier version that timed Digital's command-line test runner (parsing and comparison inside the run) gave 5.9 to 9.3x and is superseded; the arbiter moved the other way between the two (unexplained).
+Darion through its API is 4.2 to 10.8x faster than Digital's engine in propagate mode on these seven combinational circuits (3.6 to 11x in sweep mode, 80x on the c6288 multiplier, where nearly every gate switches every vector).
 
 Sequential circuits use the same method with Darion's own JSON, flip-flop ICs expanded into the same NAND/NOT gates, and the benchmark's physical sequence (50 reset steps, 20 warm-up and 2,500 logical vectors, two clock phases each):
 
@@ -132,8 +140,51 @@ Sequential circuits use the same method with Darion's own JSON, flip-flop ICs ex
 
 Caveats: Digital on JVM defaults, one core (four cores are 5 to 20% faster); two sequential circuits only; Darion's per-step figure includes the Python call around `batch_toggle`.
 
+### 3b+. Logisim-evolution and Digital without their UI (2026-12-23, `scratch/2026-12-23-logisim/`)
+Logisim-evolution 5.1.0 is driven through its `Propagator` class and Digital 0.31 through `Model`, with no window, canvas or simulator thread; none of 597 profiler samples in Logisim's simulate loop touch UI code. Same gates and input rows in every tool, us per row, one core, 0 wrong rows in all runs (s5378 has no reset, so 1,067 output bits that Icarus leaves unknown are not checked). Logisim gets the faster of two drawings (tunnels or real wires); s5378, arbiter and b15 only have tunnels, which cost up to about 1.4x on other circuits. Geomeans over the 9 circuits against `propagate`: Logisim 82x, Digital 8.6x, Icarus 10.6x; Logisim against timed mode 12.4x. Loading takes Logisim 194 s (arbiter) and 223 s (b15).
+
+| Circuit | gates | Logisim | Digital | Icarus | prop | sweep | timed | Logisim/prop | Digital/prop | Icarus/prop | Logisim/timed | Logisim load s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| c880 | 409 | 55.8 | 9.5 | 14.9 | 1.5 | 2.1 | 7.3 | 37.1x | 6.3x | 9.9x | 7.6x | 0.7 |
+| c3540 | 1691 | 377.5 | 60.9 | 69.6 | 7.2 | 6.3 | 40.0 | 52.6x | 8.5x | 9.7x | 9.4x | 1.4 |
+| c6288 | 2448 | 8,882 | 801.0 | 714.6 | 93.2 | 7.6 | 481.2 | 95.3x | 8.6x | 7.7x | 18.5x | 2.3 |
+| c7552 | 3621 | 1,026 | 163.4 | 189.5 | 18.5 | 15.2 | 121.8 | 55.6x | 8.9x | 10.3x | 8.4x | 3.4 |
+| adder | 2291 | 335.9 | 42.0 | 70.6 | 7.2 | 6.3 | 55.8 | 46.4x | 5.8x | 9.8x | 6.0x | 2.3 |
+| bar | 5391 | 1,397 | 125.5 | 167.0 | 11.5 | 15.9 | 100.6 | 121.7x | 10.9x | 14.5x | 13.9x | 6.6 |
+| arbiter | 23362 | 7,970 | 370.6 | 410.6 | 34.0 | 32.7 | 311.1 | 234.3x | 10.9x | 12.1x | 25.6x | 194.1 |
+| s5378 | 5334 | 458.2 | 42.5 | 55.5 | 5.6 | 7.0 | 40.1 | 81.3x | 7.5x | 9.8x | 11.4x | 5.4 |
+| b15 | 24289 | 2,238 | 180.4 | 190.9 | 14.7 | 21.8 | 88.7 | 152.0x | 12.3x | 13.0x | 25.2x | 223.3 |
+
+- **Logisim models gate delays, `propagate` does not.** The like-for-like comparison is Darion's timed mode (column "Logisim/timed").
+- **Digital's core is about as fast as Icarus here** (Icarus is started from a compiled netlist; its time per row excludes start-up).
+- **Real window against no window (2026-12-23, `Head.java`; corrects the first version of this note).** us per row, tunnel drawing, three cores:
+
+| Circuit | no window, core called directly | no window, simulator thread | real window, app repaints when it wants | real window, forced repaint after every row |
+|---|---:|---:|---:|---:|
+| c880 | 66.6 | 72.9 | 87.5 (162 paints for 91,380 rows) | 40,203 |
+| c7552 | 1,302 | 1,348 | 1,362 (61 paints for 5,875 rows) | 292,067 |
+
+  The app repaints only about 8-20 times a second, so an open window costs 5-31%. The UI dominates only when each input waits for the screen (about 600x on c880, 224x on c7552, whole circuit in view at 5% zoom; depends on zoom and window size, and includes the app's own extra repaints). Headless runs report `java_headless` true, 0 windows, 0 paints and no UI thread. One wrong row was seen in 105,204 in the first window run; see the scratch README.
+
+### 3b++. What `optimize()` contributes (2026-12-23, `scratch/2026-12-23-no-optimize/`)
+11 circuits, 409 to 356k gates, same outputs in every variant. Gain from `optimize()`: `propagate` 1.16x geomean (0.86-1.91x), today's sweep 1.38x (1.04-2.39x). With the gates shuffled in memory first, `propagate` gains 1.34x (1.07-2.00x). It depends on size: 0.86-1.11x up to 5.4k gates, 1.21-1.91x from 23k gates. Without `optimize()`, `propagate` is still 7.7x faster than Digital and 9.4x faster than Icarus on the 9 circuits of 3b+ (6.8x and 8.3x with shuffled gates).
+
+### 3b+++. Best gate order for `propagate()` (2026-12-23, scratch only, `scratch/2026-12-23-prop-order/`)
+31 circuits, gate-level flops, speed against today's `optimize('simulate')` (topological BFS); the same order timed twice differs by about 1%. Same answers in every order (s5378 has no reset and cannot be compared).
+
+| Gates | Circuits | Topological DFS (today's sweep order) | Arrival order (new sweep order) | **Plain BFS** | Order of first switching in a real run |
+|---|---:|---:|---:|---:|---:|
+| Under 10k | 8 | 0.98x | 0.98x | 0.97x | 0.99x |
+| 10k to 50k | 11 | 0.97x | 1.03x | 1.03x | 1.05x |
+| Over 50k | 12 | 0.97x | 1.09x | **1.16x** | 1.17x |
+| All | 31 | 0.97x | 1.04x | **1.06x** | 1.08x |
+
+- **Plain BFS** (author's guess): a gate is placed when a wave from the inputs first reaches it, without waiting for its other inputs. `propagate()` needs no topological order. Best case vga_lcd 1.33x (1.26x in a repeat), worst c6288 0.86x, b22 0.92x and log2 0.96x. The gain is on sequential circuits (1.09x) more than combinational ones (1.02x). Not measured: wb_dma, sqrt, hyp. Open: order for the timed mode, for example first arrival with real delays.
+- The real-run order is only slightly better and needs a simulation inside `optimize()`.
+- The likely reason is memory: plain BFS stores gates close to the order in which waves visit them. Not checked with counters.
+
 ### 3d+. The V+1 / 2V budget: what it is and how to present it (claims doc, Claim 3a+)
-- **Idea:** the oscillation cutoff is the live size of the circuit (gates minus deleted ones), recomputed at every propagation and maintained in O(1) under editing. It is not a constant a user must tune. Every other tool checked uses a fixed constant (1,000 to 10 million) and most stop with an error.
+- **Idea:** the oscillation cutoff is the live size of the circuit (gates minus deleted ones), recomputed at every propagation and maintained in O(1) under editing. It is not a constant a user must tune. The established tools checked use a fixed constant (1,000 to 10 million) and most stop with an error. One hobby simulator scales its limit with the gate count (100x, no proof, stops with an error), so claim the proof, the live count and the handoff, not the size-based limit itself.
 - **Why V+1 is right, in one line:** a change in wave k has a chain of k gates behind it, each causing the next; without a loop that chain can't repeat a gate, so it is at most V long. Hence (a) V+1 never fires on acyclic logic, and (b) if it fires, a real loop was traversed (pigeonhole).
 - **Evidence:** 0 false alarms on 30 acyclic circuits (13 to 101,859 gates). The budget actually needed was always ≤ depth. A real ring on b19 (356k gates) is caught in 0.92 ms and the rest of the circuit stays exact.
 - **Alternative bound considered:** "V is loose; depth is tighter (up to 1,687x)." Depth depth must be recomputed after every edit and is undefined on cyclic graphs; V costs O(1). Its looseness costs V times the oscillating frontier, not V times the circuit: under 1 ms on the largest circuit.
@@ -184,7 +235,7 @@ Safeguards that make it credible: identical work (evaluation counts, changed cou
 
 1. **"Isn't this just data-oriented design, which is well known?"** The idea is known. The work provides a controlled, attributed measurement in gate-level simulation, a correctness argument and a design that keeps interactivity; it does not introduce a new algorithm.
 2. **"Why not compare with commercial simulators or ESSENT/GSIM?"** Out of scope by design (Darion is an interactive API/UI, single-threaded); Verilator and Icarus serve as correctness oracles and reference points.
-3. **"How does Darion's throughput compare with Verilator on large designs?"** Verilator is faster on all 88 circuits. An earlier measurement showed Darion ahead on b17, b18, b19 and vga_lcd, but that Verilator model was wrong: Verilator 5.052 lowers the cell library's sequential UDPs to blocking assignments, which is order-dependent (wrong flop states on 16 circuits) and slow. With a correct flop model Verilator is faster on all 88 circuits. Darion's case is interactivity, millisecond load, full observability and correctness at a fixed speed cost, not raw throughput; on the sequential suites that cost includes simulating every flop as 10 gates.
+3. **"How does Darion's throughput compare with Verilator on large designs?"** Verilator is faster on all 88 circuits (Claim 9). Darion's case is interactivity, millisecond load, full observability and correctness at a fixed speed cost, not raw throughput; on the sequential suites that cost includes simulating every flop as 10 gates.
 4. **"Is the 4-state/2-state difference a problem?"** Verified bits where Icarus has X are skipped and the fraction is reported; Verilator is 2-state. Darion's X handling is optimistic (a partially-X gate may resolve), a documented limit.
 5. **"Is the UI really free?"** The engine side is: 0.995–1.004x with the queue active, drain 0.2–0.7 ms for 8–18k queued gates, API call 0.25–0.34 us. Rendering was not measured; if the GUI is slow, that is where.
 6. **"Does the delay model match silicon?"** It is not calibrated to silicon. It is exact for a documented linear load-dependent model, validated against an independent reference simulator and Icarus gate primitives with the same delays; not calibrated to a library, no rise/fall, pin-arc or slew dependence. Known defect B8 (phantom flip re-stamping gate clocks) is reported openly.
@@ -211,7 +262,7 @@ Safeguards that make it credible: identical work (evaluation counts, changed cou
 
 Machine for every number: AMD Ryzen 7 9700X (Zen 5), 8 cores, 32 MB L3, Linux, `perf` user-mode counters. Reference simulators used: Verilator 5.052 (2026-09-05), Icarus Verilog 13.0 (stable).
 
-### 6b. Second-machine run sheet (open item 2)
+### 6b. Second-machine run sheet
 
 Goal: show that the OOP-versus-data-oriented result is not specific to Zen 5. Best: an older x86 with a smaller L3 (Intel 8th-12th gen or Zen 2/3), or an ARM Linux machine. Icarus and Verilator are not needed. Nothing else should run during the measurements; close browsers and IDEs.
 
@@ -253,7 +304,7 @@ Goal: show that the OOP-versus-data-oriented result is not specific to Zen 5. Be
 
 What to expect and how to read it: the full-engine ratio (step 3) is the headline. If it stays near 2x the claim generalises. If it is smaller on a CPU with a weaker branch predictor or a smaller L3, report it as measured; the ablation (steps 4 and 5) then shows which part moved (dispatch, rule or layout). The size cliff in step 5 should move to wherever this machine's L3 ends.
 
-### 6c. Bug-localisation case study (open item 6)
+### 6c. Bug-localisation case study
 
 `PYTHONPATH=editor/tools .venv/bin/python tests/verify_state.py --case-study [--seed N --cycles 2000]`. tv80 runs the Z80 program; a copy has one injected bug (a 2-input cell swapped, AND2<->OR2 or NAND2<->NOR2). Both workflows must find the first point where the buggy run behaves differently from the golden design and the gate that causes it. Results and their interpretation are in the claims doc (Claim 7, case study).
 
@@ -261,19 +312,32 @@ What to expect and how to read it: the full-engine ratio (step 3) is the headlin
 
 ## 7. Open items
 
+**Next task (set 2026-12-23): new `optimize()` order, loop detection and bitmap sweep**, built together. Where it stands:
+
+| Question | Answer so far | Where (`Sweep_Methods.md`) |
+|---|---|---|
+| Is the bitmap faster? | 1.42x of `propagate` on 78 real circuits; today's sweep 0.95x | 13, 14 |
+| What does the new order add? | Right answers, and speed over 50k gates (1.30x against 1.10x) | 14 |
+| Is arrival time better than topological order? | A tie in speed; it is needed to place loop gates | 13 |
+| Can it find and count loops? | Every loop found in all tests. Cuts are cheap; the exact count explodes on real circuits | 15, 16 |
+| How many sweeps? | At most 3 on real circuits, N + 1 on chains | 14 |
+| When does it oscillate? | Only with an odd loop in all tests; a repeated state proves it | 15, 16 |
+| Does `optimize()` get slower? | 1.27x on average, about 1.1x over 50k gates; a few milliseconds | 17 |
+| What is left? | Loop alarm in C++, edits, macros, Icarus and Verilator checks | 18 |
+
+Small sequential circuits still run slightly slower than with `propagate`.
+
 00. **Digital's evaluation semantics (checked in the bytecode of `Model.doMicroStep`, Digital 0.31).** Standard gates have no delay attribute (`Keys.DELAY_TIME` is not used by the core gate classes). Each microstep collects the dirty nodes, then calls `readInputs()` on all of them before `writeOutputs()` on any of them, i.e. a lock-step (synchronous) update where one microstep acts as one implicit gate delay; `doStep()` repeats microsteps until nothing is dirty. An optional noise mode (`doStep(true)`) shuffles the dirty nodes and runs read+write node by node. So the comparison is against a zero-delay, lock-step engine: no per-gate timing work is hidden in Digital's number, and Darion's `propagate` is also wave-based (it evaluates a target as soon as a source edge is processed, so it is not strictly lock-step; evaluation counts per vector differ between the two engines). Darion's timed (priority-queue) mode was not compared. **tv80 diagnosis:** in plain mode Digital's tv80 is stuck (6.3 us/step because nothing happens); in noise mode it runs the CPU (92 us/step) and the mismatches against Darion fall from 5,000 steps / 29 outputs to 1,169 steps / 14 outputs, and the cause was then confirmed directly: the oscillation limiter fires at the first vector and Digital closes the model (see 3d). It is a property of Digital's evaluation model for gate-level feedback designs, shown on one circuit.
 
 0. **No quantitative interactive-simulator comparison (decided).** A fair one needs the same gate-level netlist converted gate-for-gate into each tool's format (no LUTs or macros), verified output-equivalent, with Java and the jars; it was judged not necessary for the pitch, which rests on Darion's own measured properties. Replace it with a qualitative capability table (programmatic API, live per-gate state, headless mode, load time) whose every cell is verified from each tool's current documentation; do not write "cannot run headless" for Digital or Logisim (both have headless modes).
    *Profiling evidence collected (JFR sampling, headless, Temurin 21; one circuit each, not a benchmark):* Digital 0.31 `CLI test` on ISCAS85 c7552, 150,000 vectors: 1,431 samples, 91% of top frames in `de.neemann.digital.core`, no Swing/AWT/GUI frame in any stack, 0.2% with drawing-model frames (model construction). Logisim-evolution 5.0.0 `--tty table` on c432 with 16 free inputs (65,536 rows, 19.7 s): 948 samples, no Swing/AWT frames; top frames are `HashMap.getNode` (45%) and `com.cburch.logisim.circuit` (26%), i.e. its own simulator data structures; the 12% flagged as `gui` are `TtyInterface` (the headless driver). So in these headless modes neither tool showed UI-update cost; Logisim's overhead here is its engine design, not repaint. This does NOT cover their interactive (GUI) modes, other versions, or sequential circuits, and no timing comparison with Darion was run.
 
-1. **Citations audited on 2026-10-21** (details in `Related_Works.md` section 0): metadata checked against Crossref; 7 wrong DOIs, one fabricated-looking combined entry (Agrawal and Dally) and one non-existent Verilator paper were corrected or replaced; claims about Verilator, Logisim and Digital checked against their documentation and source; new prior art added (Maurer patents and ICCAD 2000, Driesen and Hölzle, PyRTL, DigitalJS). **Complete reference status, with what to read, what to cite for what, and what to drop: `Related_Works.md` section 0.3b.** Maurer's two patents and his ICCAD 2000 paper were read in full on 2026-10-21 (comparison in the audit, section 0.5). The 2000 paper motivates its design from virtual-function dispatch replacing type codes, which is the trade-off Claim 13 measures in the opposite direction on a modern CPU: use that in the related-work and evaluation sections, carefully worded (audit 0.5). Cite his 1994 Inversion paper (ICCAD, DOI 10.1109/ICCAD.1994.629776, read in full) as the primary source for counting with deferred inversion, and Schuler 1972 (COMPCON 72, as cited by Maurer) as the origin of counting. Use the 1994 paper's branching pseudocode as the "before" next to SIMA in the design figure. *Reading status updated 2026-10-22:* Maurer 1994 and 1996, Wang and Maurer (LECSIM, tech-report version), Shiple et al. 2002, Edwards 2003, Chilimbi et al. (both PLDI 1999 papers), Driesen and Hölzle 1996, Ulrich 1969 and Fleurkens 1996 are read and their quoted facts re-checked against the PDFs in `~/Github/darion_research_papers` (audit 0.3b). Maurer 1996 turns out to be prior art for the turnaround argument (Claim 8), not for the code-footprint explanation (Claim 9). Still unread: Abramovici's treatment of XOR, Agrawal and Dally, Maurer 1993 (Shadow), Malik 1994 (known through Shiple et al. and Edwards), Riedel and Bruck, EPICS (paywalled), Driesen and Hölzle ISCA 1998, Burch 2002, DigitalJS; VCS and Xcelium defaults remain unverified.
-2. ~~Run the ablation harness on a second CPU~~ **Done for one older x86 (Ryzen 5 PRO 5675U, Zen 3, 16 MB L3; claims doc Claim 13, second platform, logs in `Benchmark/5675U.md`).** Still open: an ARM machine and an Intel machine. On any SMT machine, offline or occupy core 2's sibling (a busy sibling raised cycles 16-40% on the laptop) and expect per-process bimodality in `rx-prop` cycles even then. Original text: Run the ablation harness on a second CPU (ideally one ARM, one older x86 with a smaller L3 and weaker predictor); extend to ISCAS89 and EPFL large; optionally explain the gap between the harness and engine ratios (not needed for the headline, which is the full-engine master-test data).
+1. **Papers still to find and read:** `research/papers/README.md`. What each one is for: `Related_Works.md` section 0.
+2. **An ARM and an Intel machine** for the ablation (6b). Done so far: Zen 5 and one older x86 (Zen 3, `Benchmark/5675U.md`).
 3. Probe the predictor memorization claim directly (history depth) or keep it as a stated hypothesis.
-4. tv80: the Verilator testbench disagrees with Icarus (Darion matches Icarus); root cause not investigated, so the Verilator speed comparison on the workload was dropped. Possibly the Verilator UDP flip-flop quirk listed in the claims doc.
-5. ~~Measure rendering and real-UI drain cadence, or scope the measurements to engine and API cost explicitly.~~ **Scoped (2026-10-21):** engine and API only; see "Scope of the measurements" in section 1.
-6. ~~A user-facing case study.~~ **Done (2026-10-21):** tv80 running a program with an injected bug, located through the API in 140-190 ms versus about 27 s for a compile, dump and analyse flow with Icarus, with the same answer on 5 of 5 seeds (claims doc, Claim 7; command in 6c). It uses only loading, replaying an input sequence through the API, reading gate states and the changed-gate queue. Retyping is not used: the bug is in the circuit file.
-7. Delay calibration to a cell library (OpenSTA/SDF) if you want any timing-accuracy claim beyond "exact for its model".
-8. Multithreaded Verilator and a non-default Verilator configuration were not tried.
+4. tv80: the Verilator testbench disagrees with Icarus (Darion matches Icarus); cause unknown, so there is no Verilator speed for this workload. Retest with the nonblocking library.
+5. Calibrating delays to a cell library: per-type fitting improved single gates, not whole paths (`Failed_Paths.md`).
+6. Multithreaded Verilator and a non-default Verilator configuration were not tried.
 
 ---
 
@@ -283,6 +347,7 @@ What to expect and how to read it: the full-engine ratio (step 3) is the headlin
 |---|---|
 | Gate record, SIMA, evaluation rule | Claims 1 and 4; section 2.2 |
 | Schedules (propagate, bounded sweep) | Claim 5; section 2.1 |
+| New `optimize()`, loop detection, bitmap sweep (next task) | `Sweep_Methods.md` sections 11 to 18 |
 | Oscillation budget and timed handoff | Claims 3a-3d; sections 3d+ and 3e |
 | Correctness against Icarus and Verilator | `Claims.md` section 4; evidence row A |
 | Data-oriented versus OOP engines | Claim 13; sections 2.3 and 4 |

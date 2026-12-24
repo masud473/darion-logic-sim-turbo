@@ -1,35 +1,17 @@
-# Literature Review, Prior Art Audit, and Novelty Defense
-**Project:** Darion Logic Sim (`darion-logic-sim`)  
-**Status:** a literature review that supports the design and the measurements. No publication venue or deadline is set.
+# Related work and prior art
 
----
+What other people have done, what that means for our claims, and the bibliography. The papers are in `research/papers/`; its `README.md` lists what is there, what was read, and what still has to be found.
 
-**Second pass (2026-10-22):** every statement this file attributes to a paper in `~/Github/darion_research_papers` (Ulrich 1969, LECSIM, Maurer 1994/1996/2000, Chilimbi et al. x2, Driesen and Hölzle 1996, Edwards 2003, Shiple et al. 2002, Fleurkens 1996) was re-checked against the PDF text, with OCR for the scanned ones; all quoted figures match. New readings (Maurer 1996, Edwards, Chilimbi-Hill-Larus) are in 0.3 item 4 and 0.3b. Sections 1-4 below are older text: they were corrected inline where wrong (marked with the date) and section 6 was rewritten; where they disagree with sections 0.x, sections 0.x win.
+* Sections 1 to 4 (older text that section 0 had corrected) were removed on 2026-12-23. The other section numbers were kept.
+* Entries in section 5 were checked against Crossref. That confirms the metadata, not that the paper was read; read status is in 0.3b and the papers README.
 
-## 0. Verification log (2026-10-21): what was checked and what changed
-
-Every bibliographic entry below was looked up against Crossref (the DOI registry); factual claims about other tools were checked against their own documentation or source code. "Verified" means the title, authors, venue, year, pages and DOI match the registry record. A cited paper's *content* was not read unless stated.
+## 0. Prior art, checked
 
 ### 0.1 References
 
-| Reference | Result | Correction |
-|---|---|---|
-| Abramovici, Breuer, Friedman, *Digital Systems Testing and Testable Design* (1990) | Exists (Computer Science Press / W. H. Freeman, ISBN 0-7167-8179-4; IEEE Press reprint 1994, DOI 10.1109/9780470544389). | Publisher fixed. The claim that this book *treats XOR as incompatible with counting* was NOT checked in the book and is contradicted by Maurer's patents (0.3). |
-| Malik, TCAD 13(7):950-956, 1994 | Verified. | **DOI was wrong**: correct is 10.1109/43.293952 (was ...293949). |
-| Shiple, Singhal, Brayton, Sangiovanni-Vincentelli, ISCAS 1996, vol. 4, pp. 592-595 | Verified. | **DOI was wrong**: correct is 10.1109/ISCAS.1996.542093 (was ...541999). |
-| Agrawal and Dally, "Algorithms for Accuracy Enhancement in a Hardware Logic Simulator", TCAD 9(6):615-626, 1990 | **Does not exist as written.** That title is a DAC 1989 paper by Agrawal, Tutundjian and Dally (pp. 645-648, DOI 10.1145/74382.74496). The TCAD 1990 Agrawal-Dally paper is "A Hardware Logic Simulation System", 9(1):19-29, DOI 10.1109/43.45853. | Entry replaced by the two real papers. **Neither was read**, so its relevance to inertial delay or oscillation limits is unverified: do not cite it for those points unless you read it. |
-| Edwards, "Making Cyclic Circuits Acyclic", DAC 2003, pp. 159-162 | Verified. | DOI added: 10.1145/775832.775874. |
-| Riedel and Bruck, "The Synthesis of Cyclic Combinational Circuits", DAC 2003 | Verified. | Pages 163-168 and DOI 10.1145/775832.775875 added. |
-| Beamer and Donofrio, DAC 2020 (ESSENT) | Verified. | Pages 1-6, DOI 10.1109/DAC18072.2020.9218632 added. |
-| Ulrich, CACM 12(2):102-110, 1969 | Verified. | **DOI was wrong**: correct is 10.1145/362848.362870 (was ...362835.362846). |
-| Wang and Maurer, "LECSIM", DAC 1990, pp. 491-496 | Verified (DOI 10.1145/123186.123349). | Venue and pages added. |
-| Szygenda and Thompson, Computer 8(3), 1975 | Exists as a two-part series (pp. 24-36 by Szygenda and Thompson; pp. 38-49 by Thompson and Szygenda). | **DOI was wrong**: pp. 24-36 is 10.1109/C-M.1975.218898 (was ...218905). Say which part is cited. |
-| Bryant, "A Switch-Level Model and Simulator for MOS Digital Systems", IEEE Trans. Computers C-33(2):160-177, 1984 | Verified. | **DOI was wrong**: correct is 10.1109/TC.1984.1676408 (was ...1676409). |
-| Chilimbi, Hill, Larus, PLDI 1999, pp. 1-12 | Verified (DOI 10.1145/301618.301633). | none |
-| Burch, "Logisim", JERIC 2(1):5-16, 2002 | Verified (Crossref lists the title as "Logisim"; confirm the full title on the ACM page). | **DOI was wrong**: correct is 10.1145/545197.545199 (was 10.1145/773539.773541). |
-| Neemann, Digital, 2016 (GitHub) | Software; exists (GPL-3.0). | none |
-| Snyder, "Verilator: Open-source Verilog Compiler/Simulator", NASCUG 2004 | **Not found.** Veripool lists only talks and slides by Snyder (for 2004: "Verilator SystemC Environment", slides, NASCUG/DAC 2004-06). Verilator has no peer-reviewed paper of its own. | Replaced by a software citation (project site and version). |
-| Acton, "Data-Oriented Design and C++", CppCon 2014 | Verified to exist (CppCon 2014 keynote). | none |
+* Verilator has no peer-reviewed paper of its own: cite the software and its version.
+* The two Agrawal/Dally entries (1989, 1990) are unread. Do not cite them.
+* The Abramovici textbook has not been checked. Do not write that it treats XOR as incompatible with counting: Maurer's patents contradict that (0.3).
 
 ### 0.2 Claims about other tools
 
@@ -44,7 +26,7 @@ Every bibliographic entry below was looked up against Crossref (the DOI registry
 
 ### 0.3 New prior art found (important for the novelty claims)
 
-1. **Maurer, US Patent 5,856,933 (priority 3 June 1994, filed 1997, granted 5 Jan 1999) and US 6,131,081 (divisional, filed 1998, granted 10 Oct 2000), "System and method for digital simulation of an electrical circuit", University of South Florida; both lapsed in 2011 for unpaid maintenance fees.** Both were read in full on 2026-10-21 (Google Patents text); the detailed comparison is in 0.5. They describe, for the same eight gate types (AND, NAND, OR, NOR, XOR, XNOR, NOT, BUFFER): a per-gate **count of inputs at the dominant value**, incremented or decremented on each input change; AND/NAND, OR/NOR, XOR/XNOR and NOT/BUFFER processed identically with **output inversion ignored during counting and applied later**; and **XOR, XNOR, NOT and BUFFER handled by input change events alone** ("any change in an input ... implies a change in the output"). This is the same family as SIMA. It also contradicts the statement in sections 1, 2.2.A and 6 that classical literature could not handle XOR/XNOR by counting.
+1. **Maurer, US Patent 5,856,933 (priority 3 June 1994, filed 1997, granted 5 Jan 1999) and US 6,131,081 (divisional, filed 1998, granted 10 Oct 2000), "System and method for digital simulation of an electrical circuit", University of South Florida; both lapsed in 2011 for unpaid maintenance fees.** Both were read in full on 2026-10-21 (Google Patents text); the detailed comparison is in 0.5. They describe, for the same eight gate types (AND, NAND, OR, NOR, XOR, XNOR, NOT, BUFFER): a per-gate **count of inputs at the dominant value**, incremented or decremented on each input change; AND/NAND, OR/NOR, XOR/XNOR and NOT/BUFFER processed identically with **output inversion ignored during counting and applied later**; and **XOR, XNOR, NOT and BUFFER handled by input change events alone** ("any change in an input ... implies a change in the output"). This is the same family as SIMA. So classical literature could handle XOR/XNOR by counting.
 2. **P. M. Maurer, "Event driven simulation without loops or conditionals", ICCAD 2000, pp. 23-26 (DOI 10.1109/ICCAD.2000.896445). Read in full on 2026-10-21** (four pages, the ICCAD version). Summary in 0.5. In short, all state is held as code addresses (EVCF, "Event-Driven Conditional-Free"), explicitly borrowed from virtual-function tables in place of type codes. Conditional-free event-driven evaluation is therefore prior art; Darion reaches it arithmetically instead of through indirect jumps.
 2b. **Maurer's earlier papers behind the patents** (found through the 2000 paper's references; metadata checked against Crossref, content not read): "The Inversion Algorithm for Digital Simulation", ICCAD 1994, pp. 258-261, DOI 10.1109/ICCAD.1994.629776 (the paper version of the patents; the 2000 paper lists pp. 259-61); "The Shadow Algorithm: a scheduling technique for both compiled and interpreted simulation", IEEE TCAD 12(9):1411-1413, 1993, DOI 10.1109/43.240088 (the 2000 paper misprints it as V11 No 12); "Unit delay simulation with the inversion algorithm", ICCAD 1996, pp. 412-417, DOI 10.1109/ICCAD.1996.569831. **Cite the 1994 Inversion paper as the primary source for counting with deferred inversion**, with the patents as supporting references.
 2c. **A. S. Teiche (Apple Inc.), US Patent 10,331,830 B1, "Heterogeneous logic gate simulation using SIMD instructions", filed 13 June 2016, granted 25 June 2019. Read 2026-10-21 (abstract, summary and the shuffle and popcount embodiments).** In a compiled (oblivious) simulator, up to 16 gates of *different* types are evaluated by one SIMD instruction:
@@ -60,24 +42,64 @@ Every bibliographic entry below was looked up against Crossref (the DOI registry
 
    Found by a targeted search on 2026-10-21; no source combining an incremental seed-relative count with a single mask/invert rule in an event-driven simulator was found.
 3. **Driesen and Hölzle, "The direct cost of virtual function calls in C++", OOPSLA 1996, pp. 306-323 (DOI 10.1145/236337.236369), and "Accurate indirect branch prediction", ISCA 1998 (SIGARCH CAN 26(3):167-178, DOI 10.1145/279361.279380).** The cost of virtual dispatch and its dependence on indirect-branch prediction are established results. The OOP-versus-flat attribution in Claim 13 is a measurement in a new domain, not a new phenomenon.
-4. **Maurer, "Is compiled simulation really faster than interpreted simulation?", ICVD 1996, pp. 303-306 (DOI 10.1109/ICVD.1996.489615). Read in full on 2026-10-22** (the copy in `darion_research_papers` is a 13-page manuscript whose reference [1] is still "submitted for publication", so check the printed ICVD text before quoting page-specific wording). What it shows:
+4. **Maurer, "Is compiled simulation really faster than interpreted simulation?", ICVD 1996, pp. 303-306 (DOI 10.1109/ICVD.1996.489615). Read in full on 2026-10-22** (the author's copy is a 13-page manuscript whose reference [1] is still "submitted for publication", so check the printed ICVD text before quoting page-specific wording). What it shows:
    - The Inversion Algorithm runs compiled or interpreted with "virtually the same run-time code"; on ISCAS85 (5,000 random vectors, SUN IPC) the interpreted form is at most about 60% slower on the smallest circuit and under 5% on the largest.
    - Time to the first simulated vector: compiled 12.1-193.8 s, interpreted 0.6-14.4 s (more than 10x), extrapolated to 3 h 48 min versus 17 min for a quarter-million-gate circuit. "First simulation results can be obtained much faster using the interpreted form."
    - The fixed interpreted engine is proposed as "an ideal vehicle" for incremental compilation, because "precompiled portions of the circuit will consist only of data structures which can be loaded or replaced as needed".
    - The LCC versus event-driven break-even activity is quoted as 1-3%.
-   - **What it does not say:** nothing about instruction caches or code footprint. The code-footprint explanation of the Verilator crossover (Claim 9) is therefore not anticipated here; it remains Darion's measurement (a general "large generated code thrashes the I-cache" observation may exist elsewhere and was not searched for). *(Superseded 2026-10-22: these Verilator numbers came from its blocking lowering of the library's UDP flops, which is wrong and slow; with a correct flop model Verilator is faster on all 88 master-test circuits. See Claim 9 in `research/Claims.md`.)*
+   - **What it does not say:** nothing about instruction caches or code footprint.
    - **What it does anticipate:** the turnaround argument of Claim 8. A fixed, prebuilt engine that loads the circuit as data, gives first results far sooner than a compiled flow, and runs within a small factor of it is Maurer's 1996 argument. Cite it (with LECSIM's own statement that recompilation after each modification is its major problem) as the origin of that trade-off; Darion's contribution is the measurement at 10^5-gate scale against a current compiled simulator, not the observation.
 5. **Related interactive / programmatic tools not yet cited:** PyRTL (Clow et al., "A Pythonic approach for rapid hardware prototyping and instrumentation", FPL 2017, DOI 10.23919/FPL.2017.8056860; Python-embedded, instrumentation framework, simplicity over performance), cocotb (drives an external HDL simulator from Python through VPI/VHPI/FLI), DigitalJS (Materzok, "DigitalJS: a Visual Verilog Simulator for Teaching", 8th Computer Science Education Research Conference, 2019, pp. 110-115, DOI 10.1145/3375258.3375272), and Digital's own `Model` API (internal, not a supported public API).
+
+6. **Loop finding, loop cutting and oscillation (added 2026-12-23, for the next task, `Sweep_Methods.md` section 18).**
+   - **Sur-Kolay, Roncken, Stevens, Chaudhuri and Roy, "Fsimac: a fault simulator for asynchronous sequential circuits", Asian Test Symposium 2000, pp. 114-119 (DOI 10.1109/ATS.2000.893612). Section 4 read** (author's copy: <https://my.ece.utah.edu/~kstevens/docs/ats2000.pdf>). Finds feedback breadth-first and cuts where a gate's level is greater than that of a gate it feeds. Accepts more cuts than the minimum because this "results in a lower (typically minimal) number of iteration cycles per frame". Largest circuit 57 gates, no speed figures. **Finding loops by level or arrival time is therefore prior art and must be cited.**
+   - **LECSIM** (0.3b, A+++; the DAC 1990 text was read in full on 2026-12-23) finds loops by depth-first search, may break the long feedback paths first and keep the short flop loops as blocks, and reports that "many circuits need only one iteration". It caps a feedback block at 2^m + 1 passes for m feedback arcs. The limit in `Sweep_Methods.md` section 16 is the same number and is not new.
+   - **Guo et al., "General-Purpose Gate-Level Simulation with Partition-Agnostic Parallelism", DAC 2023 (DOI 10.1109/DAC56929.2023.10247907). Loop and levelization parts read.** Levelizes circuits with feedback by removing the edges inside sequential cells and iterating until convergence; up to 11x on CPUs and 30x on GPUs over Synopsys VCS. It needs latches and flops as library cells; Darion's case is latches and flops built from plain gates.
+   - **Peter Dahlgren, "Oscillation control in logic simulation using dynamic dominance graphs", DAC 1996, pp. 155-160 (DOI 10.1145/240518.240547). Read in full on 2026-12-23.**
+     - *Detects* oscillation by counting events against a fixed limit. No proof by a repeated state.
+     - *Finds* the loops only after that, in the part of the circuit that is still switching, by a depth-first search. Loops that depend on each other are merged, and the rest are put in order (which loop controls which).
+     - *Fixes* it: cuts the loops, forces each cut gate to its last definite value and simulates again. 5% and 11% more events on two circuits.
+     - **Even and odd loops are his point already:** an even number of inversions behaves like memory with two stable states; an odd number may oscillate or settle. Do not present this as new.
+     - He states that earlier simulators only had a limit followed by unknown values, and that he knew of no other logic-level simulator that could handle his circuits.
+     - *Against ours:* he repairs an oscillation after it happens in an event-driven simulator. The in-order sweep does not start it on his circuits (`Sweep_Methods.md` 16.1).
+   - **Chen et al., "GSIM: Accelerating RTL Simulation for Large-Scale Designs", DAC 2025 (arXiv 2508.02236). Evaluation parts read. Closest prior art for the bitmap sweep.** One active bit per node or supernode, evaluated in topological order, and several active bits tested with one condition (`if (active[7:0] != 0)`) to skip idle ones. Differences: RTL, compiled, registers split so that the graph has no cycles. **The idea of skipping idle items by testing a group of bits must be credited to it.**
+   - **US 7,076,416 (2006), relevant parts read.** Levelizes clock logic first, then sequential, then data logic, for cycle-based simulation. Ours puts the clock inputs last. A loop is an error there.
+   - **US 5,784,593 (1998), relevant parts read.** Breaks combinational feedback loops where it can, otherwise inserts a "watchpoint" and repeats, with a limit on the number of repeats.
+   - **US 5,062,067 (1991), relevant parts read.** Levelized simulation in which a feedback group is treated as one component.
+   - **Neiroukh, Edwards et al. 2006 and 2008.** Analyse cyclic circuits one strongly connected component at a time with three-valued logic, to make them acyclic. Synthesis, not simulation.
+   - **ESSENT** (0.3b) repeats a combinational loop as one block until it settles, and places all readers of a register before its update.
+   - Not found, after a short search: latch gates first with clock readers ahead of them, on flops built from plain gates, combined with a bitmap that visits only changed gates.
+7. **An interactive schematic simulator with a speed study:** Yujie Wang, "A High Performance Digital Circuit Simulator for ISSIE", final-year project report, Imperial College London, 2023 (skimmed). Up to 15x over ISSIE's own earlier simulator. So visual simulators have been optimized before; do not write that nobody has done it.
+
+8. **Interactive or editable simulators (added 2026-12-23).**
+   - **Burghoorn, Buhan and Batina, "Vogls", arXiv 2607.15782, 2026. Design and results read.** Verilog simulator with a bytecode interpreter and a compiled mode. "Interactive" there means pause, fork, inspect and change *state*; the design is constant, so a circuit edit means compiling again. PicoRV32 at RTL: interpreter 48.9 s, compiled 1.8 s, Icarus 104.1 s, Verilator 1.4 s; compiling takes 0.005 s, 1.9 s, 0.02 s and 7.3 s. On its timed gate-level AES design the compiled mode needs 93 s to build. **It claims to be first to combine compiled speed, full timing and fine control of state, so do not claim "interactive and fast" without saying "editable".**
+   - **Skinner, Possignolo, Wang and Renau, "LiveSim", ISPASS 2020 (DOI 10.1109/ISPASS48437.2020.00028). Read in full on 2026-12-23. Closest work on speed after an edit.**
+     - *Method:* each Verilog module becomes C++ compiled with g++ -O2 into its own shared library. After a code change only the changed module is compiled and swapped in, register values are copied over, and the run restarts from a checkpoint about 10,000 cycles back. Older checkpoints are checked in the background.
+     - *After a change:* 1.5-2 s for 1 to 256 RISC-V cores, mostly parsing and compiling. Full build 4.9-176 s; Verilator 8-327 s, and not finished after 24 h for 256 cores.
+     - *Speed:* slower than Verilator on 1 and 4 cores (1,974 against 2,378 kHz on one core), faster on 16 and 64 (1,223 against 718 kHz on 64). Reason: it shares code between copies of a module, so the instruction cache is not flooded. Checkpoints cost 10-20%.
+     - *Keeps state across an edit:* old registers keep their value, new ones start at 0. **Better than Darion today**, where a rewire can wipe the flops (Claim 8).
+     - *Tested on one design family* (a mesh of equal RISC-V cores) at RTL. Nothing on gate-level netlists, Icarus, visual simulators, combinational loops, or a gate-by-gate check of results. No user study.
+     - *It claims* the first hot reload architecture for hardware simulation. Do not claim "first to keep simulating after an edit".
+     - *Against ours:* Darion runs no compiler, and one wire or gate usually takes microseconds to milliseconds. The two times are not directly comparable: theirs is a source change in a module including compilation, ours is one gate.
+     - Its text and tables disagree on some speeds (718 and 1,223 kHz are called 4x4 in the text, 8x8 in Table VII). Quote the table.
+   - **Hallsby and Dinda, "Hardware Deserves a REPL", LATTE 2026. First half read.** Position paper: slow feedback is the main problem of hardware design. No simulator speed results in the part read. Useful as motivation.
+   - **`digital_logic` (Rust, github.com/Sayanthegamer/digital_logic, first commit 2026-06-29). Documentation read, code not checked.** The closest *visual* tool: flat arrays, edits applied in place, loop groups found by SCC, machine code at run time, tables for groups of up to 6 inputs, a limit of 100x the gate count (size-based from 2026-07-02), stops with an error. Not peer reviewed; no speed measurements, no comparison with Icarus, Verilator, Logisim or Digital; tested only against its own reference mode.
+   - **Savolainen, "Digital logic simulator comparison in educational purpose", bachelor's thesis, University of Oulu, 2020. Read in full on 2026-12-23.** Logisim 2.7.1 against CircuitVerse. Its "efficiency" section is a table of limits (gate inputs, bit widths, clock setting offered), not a measurement: no timing, no circuit sizes, no Icarus or Verilator, no check of results. **Useful for motivation:** it says teaching simulators must be "efficient enough to simulate basic circuits" and that "their efficiency is not on a par with enterprise software", without a number or a source. That is the gap stated, not filled.
+9. **Tables for groups of gates (added 2026-12-23).** `digital_logic` does it on a CPU. Chatterjee, DeOrio and Bertacco, GCS, DATE 2009 (relevant parts read) uses a table per gate type on GPUs. **The idea is not new; only our measurements could be.**
 
 ### 0.3b Reference reading status, complete list (2026-10-21)
 
 **A. Read (full text or the relevant sections):**
 - Maurer US 5,856,933 and US 6,131,081 (full); Maurer ICCAD 2000 (full); Teiche/Apple US 10,331,830 (shuffle and popcount embodiments).
-- Beamer and Donofrio, DAC 2020 (ESSENT), open copy on eScholarship. Relevant points:
-  - ESSENT assumes the design is acyclic after preprocessing; combinational loops are merged into an SCC "supernode" re-evaluated until convergence (supports the sweep comparison, Claim 5).
-  - It triggers partitions with a branch-free OR-reduction (related to Darion's branch-free enqueue).
-  - It argues that per-signal activity tracking costs more than it saves and coarsens to partitions of 10-100s of elements. Darion keeps per-gate granularity cheap through a contiguous array and a flag test: a design difference to state.
-  - Reports 1.5-29.3x over a leading open-source and an industrial simulator.
+- **Beamer and Donofrio, DAC 2020 (ESSENT). Read in full on 2026-12-23.** An RTL simulator generator (C++ from FIRRTL).
+  - *Goal:* evaluate each signal at most once per cycle ("singular"), skip what did not change, and fix the order at compile time. Names three kinds of cost: repeated evaluation, scheduling, and detecting changes.
+  - *Method:* joins signals into groups of about 8 or more without creating loops between groups, one `active` flag per group, in a fixed order. A group clears its own flag, evaluates everything inside, and sets the flags of its readers with a branch-free OR (related to Darion's branch-free enqueue).
+  - *Why groups:* it says tracking single signals usually costs more than it saves. **This argues against our per-gate bitmap, so we have to answer it.** Our answer: 64 idle gates cost one test, and the engine has one fixed loop instead of generated code per signal.
+  - *Registers:* everything that reads a register is placed before the register's own update, so the old value is read first and the update needs one step. **Prior art for ordering around state elements; cite it with our latch order.** Theirs works on RTL registers that are already known; ours works on latches made of plain gates.
+  - *Loops:* registers are split into input and output; a combinational loop becomes one block that may be repeated. The paper then assumes there are none left.
+  - *Activity:* about 1-2% of signals change per cycle on three RISC-V designs running programs. Our 9.5-10.4% (Claim 9) is per gate, with random inputs and flops built from gates, so the two are not comparable.
+  - *Speed:* 1.5-11.5x over Verilator and 7.2-29.3x over a commercial simulator, on an Intel i7-7820X.
+  - *Points to:* Chatterjee, DeOrio and Bertacco, gate-level simulation on GPUs with groups of gates (DAC 2009; ACM TODAES 16(3), 2011). Not read.
 - Driesen and Hölzle, OOPSLA 1996 (abstract and introduction, copy on aminer). C++ programs spend a median 5.2% of their time in dispatch (13.7% "all virtuals"), and the overhead is "likely to increase moderately" on future processors. Darion's ~2x per-gate dispatch cost is consistent: a gate evaluation is tiny, so dispatch dominates it.
 - Clow et al., FPL 2017 (PyRTL, introduction). A Python HDL for design, simulation, tracing and testing; "simplicity, usability, clarity and extensibility, rather than performance or optimization, are the overarching goals".
 - **NEW: Shiple, Brayton, Berry and Sangiovanni-Vincentelli, "Logical Analysis of Combinational Cycles", UC Berkeley ERL Memorandum UCB/ERL M02/21, 24 June 2002** (open, relevant sections). It presents:
@@ -116,7 +138,7 @@ Every bibliographic entry below was looked up against Crossref (the DOI registry
 - *Secondary confirmations:* LECSIM [Wan90] "compile[s] asynchronous circuits by identifying strongly connected components" (supports Claim 5's comparison). It also cites Maurer, "Two New Techniques for Unit-Delay Compiled Simulation", TCAD 11(9):1120-1130, 1992, for oblivious simulators being limited to zero or unit delay.
 - *Related ESCAPE papers (not read):* Fleurkens and Jess, "ESCAPE: A Flexible Design and Simulation Environment", SASIMI '93, pp. 277-288; Fleurkens, "Interactive System Design in ESCAPE", IEEE Workshop on Rapid System Prototyping 1993, pp. 108-113.
 
-**A+++. Wang and Maurer, "LECSIM: A Levelized Event Driven Compiled Logic Simulator", USF Technical Report DA-19, 1988 (the tech-report version of DAC 1990). Read in full on 2026-10-21 (14 pages). Cite the DAC 1990 paper; check that the DAC text keeps Fig. 5 and the 2^m+1 rule before quoting them.**
+**A+++. Wang and Maurer, "LECSIM: A Levelized Event Driven Compiled Logic Simulator", USF Technical Report DA-19, 1988 (the tech-report version of DAC 1990). Read in full on 2026-10-21 (14 pages). Cite the DAC 1990 paper; the DAC text has the same Fig. 5 and the 2^m+1 rule (for m up to 4, otherwise a default of 20).**
 - *Preprocessing:* SCCs found by DFS; "the feedback paths in each SCC are identified. By breaking the feedback paths in the circuit, LECSIM is able to assign each gate a level."
 - *Small SCCs* (no nested SCCs) are compiled into one code block with local iteration until stable. The cap is **2^m+1 iterations for m feedback arcs**; for large m, or SCCs containing latches, a user-specified default. Exceeding it calls `unstable_error()`.
 - *Large SCCs, top-level loop control (Fig. 5):* one queue per level; inserting a block into a level lower than the current one sets `unstable = 1`, and the whole level scan repeats until stable or a user-specified iteration limit. **This is the same runtime test as Darion's `target <= curr`**, so Darion must cite it and not claim the test. Darion's response (event-driven handoff on the same data, live-size budget, non-fatal promotion) and its preprocessing (no SCC/feedback-arc analysis) remain different. Updated in the novelty table and Claim 5.
@@ -147,28 +169,14 @@ Every bibliographic entry below was looked up against Crossref (the DOI registry
 - Clocked systems: skip-and-scan of the wheel; clocked elements rescheduled to the next clock edge.
 - *Observability, an early mention (checked 2026-10-22):* Ulrich lists as an advantage that selective path simulation "leads to advantages for output and display" (selective output of the active paths). It is a one-line remark, not a design for interactive use; it can be cited for the idea that activity tracking also serves observation.
 
-**A (added 2026-10-22, PDFs in `~/Github/darion_research_papers`, every quoted figure above re-checked against the text):**
+**A (added 2026-10-22, every quoted figure above re-checked against the text; those PDFs are still to be copied into `research/papers/`):**
 - Ulrich 1969, Maurer 1994, Maurer ICCAD 2000, LECSIM (tech-report version), Chilimbi-Davidson-Larus, Shiple et al. 2002, Fleurkens 1996: each statement in A+ to A+++++ was checked against the PDF text (OCR for the scanned ones). All match; LECSIM's cap was confirmed as 2^m+1 from the page image (text extraction drops the superscript).
 - Maurer 1996 (ICVD): read in full, see 0.3 item 4.
 - Chilimbi, Hill and Larus 1999, "Cache-Conscious Structure Layout" (the paper in the BibTeX): abstract and introduction. Cache-conscious placement of pointer structures (`ccmorph` clustering and colouring, `ccmalloc` allocator): 4-5x on microbenchmark trees, 28-194% on Olden programs, 42% on RADIANCE and 27% on VIS. Supports "layout of pointer-linked data matters" as known; Darion's harness measures how much of that applies to a gate graph (Claim 13: small unless placement is scattered and exceeds cache).
 - Edwards 2003, "Making Cyclic Circuits Acyclic": synthesis method that turns a cyclic circuit into an equivalent acyclic one for the inputs where it neither oscillates nor holds state, using Malik's three-valued definition; worst-case exponential. Use only as context ("cyclic circuits are troublesome for most circuit analysis tools"); it says nothing about simulation step limits.
 - Driesen and Hölzle 1996: the full paper is in the folder; the quoted 5.2% / 13.7% medians and "likely to increase moderately" were re-checked.
 
-**C. Not read yet (available in a browser or through the university library):**
-- EPICS 2025 (paywalled).
-- Driesen and Hölzle ISCA 1998 (only the UCSB tech-report abstract).
-- Burch 2002 (Logisim).
-- DigitalJS 2019.
-- Maurer 1993 (Shadow; the Baylor copy blocks scripted downloads, open it in a browser).
-- The Abramovici textbook chapter on simulation (library).
-- ESSENT (Beamer and Donofrio 2020): read in an earlier session, but its eScholarship PDF could not be fetched on 2026-10-22, so the points in A were not re-checked.
-
-**D. Recommended to drop unless a specific use appears:**
-- Bryant 1984 (switch-level, not related to any claim).
-- Agrawal-Tutundjian-Dally 1989 and Agrawal-Dally 1990 (unread, relevance unknown).
-- Szygenda and Thompson 1975 (only if the history of table-driven simulation is discussed).
-- Riedel and Bruck 2003, and Shiple et al. ISCAS 1996: background only; Shiple et al. 2002 covers the same ground better.
-- Maurer 1996 unit delay (unless delays are discussed with Maurer).
+**Not read yet, or not needed:** see `research/papers/README.md`.
 
 **E. Also found, optional:** two 2025 Chinese patents (CN 121981036 A, CN 121981029 A) on SCC-aware simulation (Tarjan/Kosaraju identification, SCCs compiled into nodes, the rest event-scheduled). Static loop analysis again; they support the sweep comparison if a reviewer asks about recent work.
 
@@ -181,7 +189,8 @@ Every bibliographic entry below was looked up against Crossref (the DOI registry
 | Data-oriented layout, cache-conscious structures | Prior art as a technique (Chilimbi 1999; DOD practice). Novelty is the measurement in gate-level simulation. |
 | Virtual-call cost, `switch` not a fix, predictor effects | Known phenomena (Driesen and Hölzle). Yours: the controlled attribution on 24 real netlists plus synthetic sweeps, and the repeated-sequence effect on the target predictor (a supported hypothesis, mechanism not probed). |
 | Bounded topological sweep with back-edge escape | **Distinct mechanism, narrowed after reading LECSIM in full (2026-10-21).** The runtime back-edge test itself is *not* new: LECSIM's top-level scheduler sets an `unstable` flag when a block is inserted into a level already scanned (`index < current_level`) and re-runs the level scan (TR DA-19, Fig. 5). What remains distinct: (1) LECSIM can only assign levels after DFS SCC detection and breaking of the identified feedback paths; Darion uses one Kahn sort with forced breadth-first placement, no SCC or feedback-arc analysis. (2) LECSIM answers a back edge with another full levelized pass, capped by 2^m+1 (small SCCs, m feedback arcs) or a user-specified limit, then an error routine; Darion hands the back edge to the event-driven engine on the same data, under the live-size V+1/2V budget, with non-fatal timed promotion. (3) LECSIM must recompile after every edit (its own stated weakness); Darion needs no re-analysis. Verilator (fatal UNOPTFLAT/"didn't converge") and EPICS 2025 (static SCCs) as before. Measured: a live ring in b15/b19 under sweep, promoted, 0 output mismatches afterwards (Claim 5). Claim it "to our knowledge", and cite LECSIM for the runtime back-edge test. |
-| Live-size wave budget (V+1 / 2V) and non-fatal promotion | **Novel as a simulator mechanism (revised 2026-10-21).** Every tool checked uses a fixed constant: Logisim 1,000; Digital 1,000 micro-steps; Verilator `--converge-limit` 100 or 10,000; ModelSim `IterationLimit` 5,000 or 10M; Vivado xsim 10,000 ("Iteration limit 10000 is reached"); GHDL `--stop-delta` 5,000 (GHDL docs). Most stop with an error; Digital also has an optional noise mode. Targeted searches found no simulator that derives its cutoff from the circuit's size. Darion's cutoff is the live gate count, maintained in O(1) under editing. It is proven never to fire on acyclic logic, and firing certifies that a real feedback loop was traversed. Non-convergence is promoted to timed simulation instead of stopping. What is elementary and must not be claimed as new: that acyclic zero-delay logic settles within its depth (the basis of levelized simulation). The contribution is using the live size as a self-scaling, configuration-free, sound cutoff, together with the non-fatal handoff, measured: 0 false alarms on 30 acyclic circuits up to 101,859 gates, and a real ring caught in 0.92 ms on 356k gates (claims doc 3a+). The 2V sequential tier stays a heuristic. |
+| New `optimize()` order, loop detection and bitmap sweep (next task, not built; added 2026-12-23) | **No novelty claimed yet.** Prior art: finding loops by level (Fsimac 2000), cutting and repeating, the 2^m + 1 cap (LECSIM), levelization by last arrival. One active bit per item with group skipping is GSIM (2025). Possibly new: the latch-first order on flops made of plain gates, together with a changed-gates-only bitmap, and the measurements that separate speed from right answers. Needs a proper search first (item 6 of 0.3). Points (1) and (3) of the row above describe today's sweep; the new `optimize()` does analyse loops. |
+| Live-size wave budget (V+1 / 2V) and non-fatal promotion | **Novel as a simulator mechanism (revised 2026-10-21).** **Narrowed 2026-12-23:** the hobby project `digital_logic` scales its limit with the gate count (0.3 item 8), so a size-based limit alone is not new. Established tools use a fixed constant: Logisim 1,000; Digital 1,000 micro-steps; Verilator `--converge-limit` 100 or 10,000; ModelSim `IterationLimit` 5,000 or 10M; Vivado xsim 10,000 ("Iteration limit 10000 is reached"); GHDL `--stop-delta` 5,000 (GHDL docs). Most stop with an error; Digital also has an optional noise mode. Darion's cutoff is the live gate count, maintained in O(1) under editing. It is proven never to fire on acyclic logic, and firing certifies that a real feedback loop was traversed. Non-convergence is promoted to timed simulation instead of stopping. What is elementary and must not be claimed as new: that acyclic zero-delay logic settles within its depth (the basis of levelized simulation). The contribution is the proven V+1 bound on the live size, together with the non-fatal handoff, measured: 0 false alarms on 30 acyclic circuits up to 101,859 gates, and a real ring caught in 0.92 ms on 356k gates (claims doc 3a+). The 2V sequential tier stays a heuristic. |
 | Interactive, observable engine with an API | Logisim, Digital, DigitalJS, PyRTL and cocotb occupy neighbouring points, and ESCAPE (Fleurkens 1996) already stated the goal; the measured result (observation cost under 2%, microsecond calls) is yours. |
 | Fast turnaround from a fixed engine that loads the circuit as data (Claim 8) | **Prior art as an argument** (checked 2026-10-22): Maurer 1996 (interpreted Inversion Algorithm, same run-time code, first results more than 10x sooner than compiled, within a small factor in speed) and LECSIM (recompilation after each edit is its "major problem"). Darion's part is the measurement at current scale and on every suite: load faster than Icarus compiles on all 88 master-test circuits (2.4-27x) and faster than a Verilator build on all 87 that built (143-22,455x). Do not present the trade-off itself as new. |
 
@@ -254,238 +263,42 @@ The measured reversal of Maurer's dispatch trade-off on modern CPUs is a finding
 
 ---
 
-## 1. Executive Summary: What was Discovered vs. Prior Art
+### 0.6 The gap (2026-12-23)
 
-In academic research, discovering foundational mechanisms independently from first principles is known as **convergent evolution**. The fact that the core mechanisms of Darion align with established literature validates their correctness.
+**Statement.** Simulators that can be edited while they run are not measured against fast ones; fast ones compile the circuit and run a compiler again after an edit, for all of it or (LiveSim) for the changed module, 1.5-2 s at best. We found no work that measures an editable gate-level simulator against both Icarus and Verilator on large standard circuits and checks every gate. "Found none" means in the papers and searches listed here, not that none exists.
 
-The table below maps each mechanism in Darion to its historical origin and canonical literature in Electronic Design Automation (EDA):
-
-| Darion Component | Historical Origin / Literature Reference | Canonical Publication | Primary Overlap | Darion's Evolution / Difference |
-|---|---|---|---|---|
-| **Single-Invariant Masked Accumulator (SIMA)** | **Input Counting Algorithm** (Controlling Value Counting) | M. Abramovici, M. A. Breuer, A. D. Friedman, *Digital Systems Testing and Testable Design*, 1990;<br>S. A. Szygenda & E. W. Thompson, *IEEE Computer 1975* | Incremental tracking of inputs to avoid $O(k)$ fan-in rescanning on each event. | • Tracks **one singular logic state** (`seed`) instead of multi-branch counters (`c_count`, `u_count`).<br>• Uses **bitwise mask** (`mask = 0x01`) to extract **XOR/XNOR parity** from the ones-count. (Prior art: Maurer's patents US 5,856,933 / 6,131,081 already handle XOR/XNOR by change events and defer inversion, see 0.3; this row describes an arithmetic variant, not a new idea.)<br>• Unifies all 8 gates into a single branchless ALU instruction: `bool(logic & mask) ^ (flags & 1)`.<br>• Zero vtables; all gates share one flat array and one evaluation rule. (In-place type change is a side effect: $O(1)$ within a seed family, $O(\text{fan-in})$ across families; see `Gate.retype`.) *Novelty (aligned with 0.4 on 2026-10-22):* counting at a dominant value is prior art; the (seed, mask, invert) formulation over one incrementally kept count, read by one masked AND, with a type-agnostic edge update, is novel to our knowledge. |
-| **Two-Tier Dynamic Oscillation Budgeting** | **DAG Depth, Delta Cycles, and Combinational Cycles** | S. Malik, *IEEE TCAD 1994*;<br>T. R. Shiple et al., *ISCAS 1996*;<br>P. Agrawal & W. J. Dally, *IEEE TCAD 1990*;<br>R. E. Bryant, *IEEE TCAD 1984* | Bounding zero-delay feedback loop propagation and delta cycle limits. | • Simulators use static iteration limits (Verilator's default `--converge-limit` is 100 and its failure is fatal; the limits of commercial tools are **not yet cited**, see the note in 2.1.C).<br>• Formal tools use expensive static ternary BDD/SAT cycle analysis [Malik 1994].<br>• **Tier 1 (Combinational / DAG):** the **$|V| + 1$ pigeonhole bound** is sound (no false positives on acyclic circuits) but loose: the true bound is circuit depth.<br>• **Tier 2 (Sequential 2-State Feedback):** **$2|V|$ is an unproven heuristic** (no counterexample found among 16,129 converging random cyclic networks).<br>• **Non-fatal promotion:** Seamlessly defers oscillating sub-cones to an asynchronous timed priority queue without crashing. |
-| **Data-Oriented Microarchitectural Layout (DOD)** | **Data-Oriented Design & Cache-Conscious Structures** | M. Acton, *CppCon 2014*;<br>T. Chilimbi et al., "Cache-Conscious Structure Layout", *PLDI 1999* | Memory defragmentation and contiguous array packing to prevent cache misses. | • Strict **24-byte POD struct** (`static_assert(sizeof(CPP_Gate) == 24)`).<br>• Field order inside the first 8 bytes has no cache effect (one 8-byte word); do not claim it as a result.<br>• Kahn topological sort physically co-locates connected gates in RAM, improving prefetch locality.<br>• Zero heap pointers in UI communication; decoupled via raw integer indices. |
-| **Dynamic Bounded Topological Sweep** (`sweep`) | **Levelized Compiled Simulation (LCS)** & **Levelized Event-Driven (LEDS)** | Z. Wang and P. M. Maurer, "LECSIM", *DAC 1990*; ("Hansen et al., TCAD 1999" removed: no such paper could be verified) | Topological evaluation of logic without dynamic heap queues. | • Unlike static LCS (Verilator), which evaluates $0 \dots N-1$ unconditionally, Darion sweeps a **dynamic bounded window $[\text{curr}, \text{threshold}]$**.<br>• In-place selective trace skips quiescent gates without queue overhead.<br>• **Back-Edge Escape:** Automatically detects cyclic feedback (`target <= curr`) and delegates to the wavefront engine. |
-| **Double-Buffered Wavefront DES** (`propagate`) | **Selective trace (exclusive simulation of activity); wave view of activity** | E. G. Ulrich, "Exclusive Simulation of Activity in Digital Networks", *CACM 1969* | *Corrected 2026-10-21 after reading the paper:* Ulrich describes activity as waves (active set A1 → destination set B1 → responding subset A2 → ..., "until an empty subset terminates activity") and a per-element schedule marker against double scheduling. He implements it with a time-mapped Δt-loop (timing wheel) and a two-pass or one-pass procedure, **not** with ping-pong buffers. Cite him for selective trace, the wave view and the schedule marker; the two-buffer implementation is not his. | Pre-allocated raw pointer ping-pong buffers in pure Cython `nogil` with branchless enqueue logic. |
-| **Inertial Delay "Shock Absorber"** | **Inertial Delay Glitch Filtering & Lazy Cancellation** | M. Abramovici et al. (1990);<br>Szygenda & Thompson (1975) | Discarding pulses narrower than gate propagation delay. | $O(1)$ timestamp invalidation (`if task.time < gate_clocks[origin]: return;`). Absorbs high-frequency transients and race-condition spikes in-place. |
-| **Decoupled Visual-AOS Interface** | **Model-View Architecture in CAD** | C. Burch, "Logisim", *JERIC 2002*;<br>H. Neemann, "Digital", 2016 | Interactive schematic capture and live simulation. | Prior interactive tools suffer from Java/JS heap object overhead. Darion bridges a dynamic PySide6 GUI to a 24-byte C++ DOD engine via integer locations and a visual-queue deque. The core is single-threaded and cooperative (asyncio), so "lockless" is not a meaningful claim. |
-
----
-
-## 2. In-Depth Comparative Analysis
-
-### 2.1 The Oscillation Cutoff Bound: Pure Graph Theory vs. Sequential Feedback vs. EDA Industry Practice
-
-The handling of zero-delay feedback loops and oscillation cutoff represents one of the most critical challenges in digital logic simulation:
-
-#### A. The Graph-Theoretic Foundation: Pure Combinational Logic (DAGs)
-In graph theory, it is a proven mathematical property that:
-- Let $G = (V, E)$ be a Directed Acyclic Graph (DAG) with $|V|$ vertices.
-- The longest possible simple directed path in $G$ consists of at most $|V| - 1$ edges, visiting at most $|V|$ distinct vertices.
-- Under zero-delay Discrete-Event Simulation (DES), each simulation wave corresponds to one topological edge traversal along the causal dependency tree.
-- In a worst-case linear chain ($G_1 \to G_2 \to \dots \to G_V$), the signal requires $|V|$ waves to traverse the $V$ gates. Quiescence is evaluated on wave $|V| + 1$, where the write queue is empty (`end_point == 0`).
-- If a wavefront survives past wave $|V| + 1$, it visits $\ge |V| + 2$ vertices along a causal path. By the **Dirichlet Pigeonhole Principle**:
-  $$\text{Causal Path Length} \ge |V| + 1 \text{ evaluations} \implies \exists \, v_i, v_j \in \text{Path} \text{ such that } v_i = v_j$$
-- This guarantees with mathematical certainty that at least one vertex is visited more than once—meaning the wavefront has entered an active directed cycle.
-- **Result:** $|V| + 1$ never fires on acyclic logic and, when it fires, certifies that a loop was traversed. *Correction (2026-10-22):* it is tight only for a single chain; the real requirement is the circuit's depth, so on real circuits it is loose (V exceeds the needed budget by 2.6x to 1,687x, median about 40x; Claims 3a+). Its value is that it is maintained in O(1) under editing, not that it is minimal.
-
-#### B. The Sequential Reality: 2-State Feedback and Latch Stabilization ($2|V|$ Heuristic)
-When simulating sequential circuits modeled at the gate level (e.g., cross-coupled NOR/NAND RS latches, transparent latches, gate-level master-slave D-FFs), the network is no longer a DAG—it contains physical feedback cycles.
-1. **The Combinational Cycle Problem in the Literature:**
-   - **Sharad Malik** (*IEEE TCAD 1994*, "Analysis of Cyclic Combinational Circuits") proved that cyclic circuits can behave combinationally (without true state storage) if they stabilize to a unique value for all input assignments. Malik utilized ternary simulation (0, 1, X) and Boolean function analysis to verify cycle stabilization.
-   - *Corrected 2026-10-22 after reading Edwards 2003 and Shiple et al. 2002:* these works analyse cyclic circuits (ternary simulation, Malik's definition, BDD-based reachability, and Edwards's synthesis of an equivalent acyclic circuit). They do not show that cyclic circuits need "bounded multi-phase unrolling" in 2-state simulation; the earlier sentence here was wrong. What Shiple et al. do give is the linear bound for monotone ternary analysis and the exponential Brzozowski-Seger bound for binary settling (see 0.3b).
-2. **Two-Phase Stabilization in 2-State Logic** (*superseded 2026-10-21 by the single-loop argument in Claims 3a++: a single loop settles within t + L + 1 waves or oscillates forever, with no second pass; the extra pass appears only for interacting loops; 2V is an empirical default, exceeded by XOR-heavy loops*):
-   - In 2-state logic simulation, cross-coupled feedback latches stabilize through a **two-phase transition**:
-     - *Phase 1 (Forward Excitation):* The triggering transition propagates through the primary gate.
-     - *Phase 2 (Feedback Locking):* The inverted output propagates back across the cross-coupled edge to clamp the complementary gate.
-   - For a sequential pipeline of depth $|V|$, each feedback stage may require up to 2 evaluation waves to settle into its steady-state.
-3. **Darion's $2|V|$ Heuristic:**
-   - To prevent premature cutoff during normal latch state transitions in sequential netlists, Darion defines an upper heuristic threshold of **$2|V|$** (`wave_multiplier = 2`).
-   - Darion exposes both modes through `set_wave_mode("combinational")` ($|V|+1$) and `set_wave_mode("sequential")` ($2|V|$), defaulting to the $2|V|$ sequential threshold (an empirical default, not a bound).
-
-#### C. What Industrial EDA Simulators Actually Do (fixed iteration limits)
-Despite the formal graph-theoretic foundations, **commercial and open-source simulators do not use dynamic graph-dependent bounds**. Instead:
-1. **Commercial Simulators (Synopsys VCS, Cadence Xcelium, Siemens ModelSim/Questa), verified findings:**
-   - **ModelSim/Questa (verified from user-forum quotes of the manual and vsim messages):** the delta-iteration limit is a configurable setting (`IterationLimit` in `modelsim.ini`, or Simulate > Runtime Options); exceeding it is a fatal "iteration limit reached ... possible zero delay oscillation" error. The default is version dependent: older manuals say 5000, newer vsim messages say 10 million. Cite the manual of the version you use.
-   - **Verilator (documented):** stops with a "didn't converge" error after `--converge-limit`. The default is 100 in the 4.x manuals and in the 5.020 source, and 10000 in the current online guide: state the version.
-   - **Vivado xsim:** fixed 10,000 (its error text: "Iteration limit 10000 is reached. Possible zero delay oscillation detected").
-   - **GHDL:** `--stop-delta=N` stops after N delta cycles at the same time, default 5,000 (GHDL documentation, "Simulation and runtime").
-   - **VCS and Xcelium: not verified.** No vendor documentation of a default delta limit was found; do not state one. (Forum posts show zero-delay loops hanging or erroring in both, without numbers.)
-   - The exact message text previously quoted here was not verified and has been removed.
-   - The point that a fixed limit is wasteful on small circuits is reasonable for any fixed limit, but should be argued generically.
-2. **Educational Simulators (Logisim, Digital)** (checked 2026-10-21, see 0.2):
-   - **Logisim (verified, official documentation):** oscillation is detected by a fixed iteration cutoff, user-configurable in the Simulation tab, with a **default of 1,000** (the document also admits large slow-settling circuits can be falsely flagged). The earlier "150-step" figure was wrong.
-   - **Digital (hneemann): verified in the source of `Model.java`.** Default 1,000 micro-steps, then 100 more while collecting the oscillating nodes, then an error; an optional recovery mode adds random-order noise. Its documentation also states that in the default synchronised mode an RS flip-flop typically does not start because of oscillations.
-
-#### D. Darion's Novel Contribution: Non-Fatal Priority Queue Promotion
-Darion couples its dynamic budget to a non-fatal execution handoff:
-1. **Adaptive Dynamic Budget:** The wave limit is computed directly from the active gate count:
-   $$\text{wave\_limit} = |V_{\text{active}}| \cdot \text{multiplier} + \text{offset}$$
-2. **Seamless Timed Queue Promotion:**
-   When `wave_limit == 0`, Darion **does not crash or abort**. Instead, the remaining wavefront in `read_queue` is promoted to a timed-delay task:
-   $$\text{calc\_time} = T_{\text{global}} + D_{\text{gate}} + (D_{\text{fanin}} \cdot \text{fan\_in}) + (D_{\text{fanout}} \cdot \text{hitlist.size})$$
-   *(where static $\text{fan\_in}$ is preserved in `CPP_Gate.reserved` to track full port load rather than remaining unconnected slots)*
-   The cycling sub-circuit is deferred to an asynchronous discrete-event priority queue (`time_queue`), while the rest of the engine continues executing. This allows interactive circuits (such as ring oscillators, clock generators, or astable multivibrators) to simulate cleanly without crashing the visual canvas.
-
----
-
-### 2.2 Low-Level Gate Evaluation: Classical Input Counting vs. Darion's SIMA Model
-
-A low-level inspection reveals fundamental architectural differences between classical textbook "Input Counting" and Darion's implementation:
-
-#### A. Classical Input Counting (Abramovici et al. 1990)
-In classical EDA literature (Abramovici et al. 1990; Szygenda & Thompson 1975; *not* Ulrich 1969, who stores each element's full input bit pattern and has no counting; corrected 2026-10-21):
-- Input counting relies on the existence of a **controlling value** ($c \in \{0, 1\}$)—an input value that uniquely forces the gate's output regardless of all other inputs ($0$ for AND/NAND, $1$ for OR/NOR).
-- **CORRECTION (2026-10-21):** the earlier text here said that classical literature treated XOR/XNOR as incompatible with counting. That is not supported: Maurer's patents US 5,856,933 (1999) and US 6,131,081 (2000) process XOR, XNOR, NOT and BUFFER by input-change events alone and apply output inversion afterwards (see 0.3). XOR/XNOR have no controlling value, which is why they are handled by parity of changes or of a ones-count instead of a dominant-value count.
-- Classical algorithms maintained separate multi-state variables (`c_count` for controlling values, `u_count` for unknown values) evaluated through multi-branch `if-else` conditional trees. *(Not checked in Abramovici et al.; the branching form is confirmed only by Maurer 1994's "traditional" pseudocode, see 0.3b A+. Cite Maurer 1994 for it.)*
-
-#### B. Darion's Single-Invariant Masked Accumulator (SIMA) Model
-Darion unifies all eight elementary logic gates into a single algebraic parameter tuple:
-$$\mathcal{G} = (\text{seed}, \text{mask}, \text{inv}) \in \{0, 1\} \times \{0\text{x}01, 0\text{xFF}\} \times \{0, 1\}$$
-
-Where:
-1. **`seed` (The Singular Invariant):** The gate tracks exactly **one** designated logic state (LOW or HIGH). The accumulator `logic` tracks strictly:
-   $$\Delta \text{logic} = (v_{\text{new}} == \text{seed}) - (v_{\text{old}} == \text{seed})$$
-2. **`mask` (The Functional Mode Selector):**
-   - When $\text{mask} = 0\text{xFF}$: computes existential threshold saturation ($[\text{logic} > 0]$).
-   - When $\text{mask} = 0\text{x}01$: computes parity extraction directly via the least-significant bit ($[\text{logic} \ \& \ 1]$).
-3. **`inv` (The Boolean Dual Inverter):** Extracted from `flags & 1`. Inverts the functional output via bitwise XOR.
-
-The entire Boolean basis evaluates through a **single, uniform branchless instruction**:
-$$\text{Output} = \left( [(\text{logic} \ \& \ \text{mask}) \neq 0] \right) \oplus (\text{flags} \ \& \ 1)$$
-
-##### Parameterization of the Universal Gate Model:
-
-| Gate Type | Seed (`seed`) | Accumulator Semantics (`logic`) | Mask (`mask`) | Intermediate `bool(logic & mask)` | Invert Bit (`flags & 1`) | Final Evaluation Formula |
-|---|---|---|---|---|---|---|
-| **AND** | `0` (LOW) | Count of zeros | `0xFF` | $1$ if $\ge 1$ zeros; $0$ if zero zeros | $1$ | $([\text{zeros} > 0]) \oplus 1$ (HIGH iff zero zeros) |
-| **NAND** | `0` (LOW) | Count of zeros | `0xFF` | $1$ if $\ge 1$ zeros; $0$ if zero zeros | $0$ | $([\text{zeros} > 0]) \oplus 0$ (LOW iff zero zeros) |
-| **OR** | `1` (HIGH) | Count of ones | `0xFF` | $1$ if $\ge 1$ ones; $0$ if zero ones | $0$ | $([\text{ones} > 0]) \oplus 0$ (HIGH iff $\ge 1$ ones) |
-| **NOR** | `1` (HIGH) | Count of ones | `0xFF` | $1$ if $\ge 1$ ones; $0$ if zero ones | $1$ | $([\text{ones} > 0]) \oplus 1$ (HIGH iff zero ones) |
-| **XOR** | `1` (HIGH) | Count of ones | `0x01` | Parity bit of ones (`logic & 1`) | $0$ | $([\text{ones} \ \& \ 1]) \oplus 0$ (HIGH iff odd ones) |
-| **XNOR** | `1` (HIGH) | Count of ones | `0x01` | Parity bit of ones (`logic & 1`) | $1$ | $([\text{ones} \ \& \ 1]) \oplus 1$ (HIGH iff even ones) |
-| **BUFFER** | `1` (HIGH) | Count of ones | `0xFF` | $1$ if input is $1$; $0$ if input is $0$ | $0$ | $([\text{ones} > 0]) \oplus 0$ (Pass-through) |
-| **NOT** | `1` (HIGH) | Count of ones | `0xFF` | $1$ if input is $1$; $0$ if input is $0$ | $1$ | $([\text{ones} > 0]) \oplus 1$ (Inverter) |
-
-#### C. Elimination of Vtables & $O(1)$ Runtime Gate Mutability
-In conventional object-oriented simulation architectures (Logisim, Digital, and `reactor_oop`):
-- Each gate type is a separate subclass (`AND_Gate`, `OR_Gate`, `XOR_Gate`) with a virtual method table (`vtable`).
-- Virtual dispatch incurs double dereferences (`this -> vptr -> vtable[slot]()`), stalling CPU execution pipelines and consuming 8 bytes per struct for the `vptr`.
-- Changing a gate's type in an object design means replacing the object (a new subclass instance) and rewiring references. *(Retyping is used only during IC creation in Darion, not as a user feature; how Logisim and Digital implement edits was not checked.)*
-
-In Darion's optimized `reactor`:
-- The gate struct is a flat 24-byte POD (`CPP_Gate`) without a `vptr`.
-- All gate types share one flat array and one evaluation rule, so changing a gate's type is an in-place update of `(type, seed, mask, invert)` with no reallocation and no change to the array layout (`Gate.retype`).
-- **Cost:** $O(1)$ when the seed does not change (AND/NAND/NOT share seed 0; OR/NOR/XOR/XNOR/BUF share seed 1). Across families the `logic` counter must be recomputed and the `seed`/`logic` cached in each incoming hitlist entry rewritten, which is $O(\text{fan-in})$. It is not a "3-byte write". Earlier versions of the code changed only `type` and `id`; that bug is fixed and covered by `test_retype_exhaustive` in `tests/integrity_test.py`.
-- Treat this as a consequence of the uniform representation, not as a headline contribution.
-
----
-
-### 2.3 Dynamic Bounded Topological Sweep (`sweep`) vs. Static LCS
-
-In the logic simulation literature, Levelized Compiled Simulation (LCS) (Verilator; a verified LCS reference is still needed) and Levelized Event-Driven Simulation (LEDS) (Wang & Maurer 1990) operate on contrasting extremes:
-* **Static LCS (Verilator):** Evaluates all gates from index $0$ to $N - 1$ unconditionally, on every cycle, regardless of whether inputs transitioned.
-* **LEDS (LECSIM):** Partitions circuits into discrete level-queues ($L_0, L_1, \dots, L_k$), popping events level by level, which incurs queue maintenance overhead.
-
-#### Darion's Dynamic Bounded Sweep with Back-Edge Escape:
-Darion's `sweep()` in [`reactor/Circuit.pyx:L1483-L1575`](file:///home/farhan/Github/darion-logic-sim/reactor/Circuit.pyx#L1483-L1575) implements a hybrid approach:
-1. **Dynamic Bounded Range $[\text{curr}, \text{threshold}]$:** Rather than sweeping the full netlist ($0 \dots N-1$), Phase 1 initializes `curr` to the minimum triggered gate address and `threshold` to the maximum triggered gate address.
-2. **In-Place Selective Trace:** Phase 2 sweeps linearly through memory (`curr += 1`). Instead of queue operations, it tests `if (curr.flags & FLAG_MARK)`. The CPU hardware prefetcher streams the contiguous 24-byte gate array through L1/L2 caches with near-zero latency, skipping inactive gates in-place.
-3. **Dynamic Threshold Expansion:** As gates evaluate, if a newly triggered gate lies beyond `threshold` (`target > threshold`), the sweep boundary dynamically expands (`threshold = target`).
-4. **Back-Edge Escape Mechanism:** If a topological violation or sequential feedback occurs (`target <= curr`), Darion detects the back-edge, stores it in `read_queue`, and automatically hands it off:
-   ```cpp
-   if (back_edges) self.propagate(back_edges);
-   ```
-   This allows linear memory execution to handle DAG logic at hardware prefetch speeds, while delegating cyclic feedback to the wavefront engine without pipeline stalling.
-
----
-
-### 2.4 Activity Thresholds and the Scaling Crossover (Beamer et al. 2020)
-
-A critical question in logic simulation benchmarking is why and when an event-driven engine outpaces a compiled cycle-based simulator like Verilator.
-
-**Scott Beamer and D. Donofrio** (*DAC 2020*, "Efficiently Exploiting Low Activity Factors to Accelerate RTL Simulation", the ESSENT simulator generator) motivate activity-aware simulation. (An earlier version of this file listed the wrong authors.)
-- In compiled simulators (Verilator), execution cost per cycle is roughly constant: $C_{\text{comp}} = O(N)$.
-- In event-driven simulators, execution cost per cycle is proportional to the switching activity factor $A$: $C_{\text{event}} = O(A \cdot N) + C_{\text{overhead}}$.
-- **Measured here (benchmark stimulus):** gate-output activity is about 9.5–10.4% on `b15`, `b17`, `b18`, `b19` and 18.6% on `b14`; it stays near 10% even at a 0.5% input toggle rate because the clock and Darion's gate-level DFF latches keep switching. The earlier "2–6%" figure was wrong.
-- **Result:** circuits with the same activity give opposite outcomes versus Verilator (`b14`: Verilator 6–7× faster; `b17`: about parity; `b19`: Darion 2.3–3.6× faster). Activity therefore does **not** explain the crossover. Design size does: the `b19` Verilator binary has 22 MB of code, runs at IPC 0.66 and takes 117M L1-instruction-cache misses, while the `b14` binary has 0.75 MB and runs at IPC 2.3. The supported explanation is compiled-code footprint exceeding the instruction cache. *(Superseded 2026-10-22: these Verilator numbers came from its blocking lowering of the library's UDP flops, which is wrong and slow; with a correct flop model Verilator is faster on all 88 master-test circuits. See Claim 9 in `research/Claims.md`.)*
-- On dense combinational netlists (e.g., `hyp.v`), Verilator is faster than Darion (245 ms vs. 851 ms for `rx-sweep`).
-
----
-
-### 2.5 Double-Buffered Wavefront Propagation (`propagate`)
-
-Darion's `propagate()` implements a zero-allocation Discrete-Event Simulation (DES) engine with a branch-free enqueue, inside a Cython `nogil` context:
-1. **Raw Pointer Ping-Pong Queues:** Maintains two pre-allocated buffers (`read_queue` and `write_queue` of `CPP_Gate*`). At the end of each wave, buffers are swapped in $O(1)$ pointer operations without memory allocations.
-2. **Branchless Queue Insertion:**
-   ```cpp
-   write_queue[size] = profile.target;
-   size += (((target.flags & FLAG_MARK) == 0) & (target_output != target.output));
-   target.flags |= FLAG_MARK * (target_output != target.output);
-   ```
-   Removes the enqueue branch from the fan-out loop. *(The loop still has the unknown-value and unconnected-input branches, normally predictable; on irregular graphs the flat engine still mispredicts 0.57-0.65 times per evaluation in the harness, Claim 13. Say "branch-free enqueue and evaluation", not "branchless".)*
-3. **Dynamic Wavefront Budgeting:** Enforces the two-tier dynamic wave limit, automatically transitioning runaway oscillations into timed priority tasks.
-
----
-
-### 2.6 Comparison with Educational Tools (Digital & Logisim)
-
-Educational tools focus on visual ergonomics but suffer from performance degradation on large-scale circuits:
-
-| Feature | Logisim / Logisim-Evolution (Burch 2002) | Digital (Neemann 2016) | Darion Logic Sim |
+| Group | Edit without compiling | Speed compared with fast simulators | Examples |
 |---|---|---|---|
-| **Target Scale** | Educational circuits (no size limit measured here) | Educational circuits; headless runs here handled gate-level netlists up to EPFL arbiter (23k gates) and ITC99 b15 (21k after merging) | Standard-cell netlists up to the largest tested (`hyp.v`, 420,896 gates; `b19` expands to 356k engine entries) |
-| **Language & Architecture** | Java Swing; recursive graph traversal | Java; flattened `Node`/`Element` object graph | Cython / C++ native Array-of-Structures (AOS) |
-| **Memory Model** | Java objects (GC behaviour not measured) | Java objects in a `Node`/`Element` graph | Contiguous 24-byte native structs (not line-aligned: 25% straddle a 64-byte line, Claim 4) |
-| **Simulation Paradigms** | Event-driven with static step limits | Event-driven loop (micro-step) | Dual-engine: BFS Wavefront + Topological Linear Sweep |
-| **Academic Benchmark Suite** | None | Ad-hoc processor circuits | ISCAS-85, ISCAS-89, IWLS 2005, EPFL Mammoth |
-| **Hardware Baselines** | None | None | Benchmarked and verified against **Icarus Verilog** and **Verilator** on 88 circuits in 8 suites |
+| Visual | Yes | Not found (ISSIE only against itself) | Logisim, Digital, DigitalJS, ISSIE, `digital_logic` |
+| Event-driven HDL | No, but compiling is quick | Yes | Icarus, Vogls interpreter |
+| Compiled | No | Yes | Verilator, ESSENT, GSIM, LECSIM, Vogls compiled |
+| Compiled, partial rebuild | No: recompiles the changed module, 1.5-2 s, keeps state | Yes, one RTL design family, against Verilator only | LiveSim |
+| Darion | Yes, usually microseconds to milliseconds (Claim 8) | Yes, 88 circuits | |
 
----
+**Not new, do not claim:** the goal (ESCAPE 1996), a fixed engine that loads the circuit as data (Maurer 1996), editing while running, keeping state across an edit (LiveSim), flat arrays, loop finding, skipping idle groups by bits (GSIM), tables for groups of gates, a limit that grows with circuit size.
 
-## 3. What Constitutes Novelty in Systems and EDA Research?
+**New as far as we found:** SIMA; the proven V+1 bound on the live gate count with handoff to timed simulation; the measurements (dispatch cost, cost of watching gates, edit cost, all-gate checks at this scale).
 
-In computer systems (OSDI, SOSP, ASPLOS) and EDA (DAC, ICCAD, TCAD), novelty rarely consists of discovering a new mathematical operator. Instead, novelty typically derives from:
+**Only partly filled:** Verilator is still faster on all 88 circuits on each tool's normal flow; edits can wipe flop state and slow the sweep (Claim 8); the new sweep and `optimize()` are not in the engine; no visual simulator except Digital was measured. Speed over Icarus is on two-valued logic plus unknown, where Icarus also handles high impedance.
 
-1. **Architectural Synthesis:** Combining previously incompatible design patterns (e.g., interactive visual CAD and high-performance low-level simulation) to break an established trade-off.
-2. **Microarchitectural Realization:** Translating abstract algorithmic models into cache-conscious, branchless native implementations that run at machine limits.
-3. **Dual-Mode Adaptability:** Unifying two separate paradigms (Discrete-Event Wavefront vs. Static Linear Sweep) under a single in-memory representation without recompilation.
-4. **Empirical Discovery and Proof:** Providing rigorous cross-engine measurements across standardized benchmark suites that reveal operational boundary conditions (for Darion: the size crossover against Verilator, driven by compiled-code footprint; the earlier "low-activity inversion point" explanation was refuted, Claim 9).
+### 0.7 Smaller gaps, checked against the papers and the engine (2026-12-23)
 
----
+"Open" means not found in the papers here or in short searches, not that nobody has done it.
 
-## 4. Defensible Novel Contributions of Darion
+| Question | Closest work | What Darion has | State |
+|---|---|---|---|
+| How fast are visual simulators, on standard circuits, against Icarus and Verilator? | ISSIE 2023 against itself; Savolainen 2020 and others compare features only | Darion on 88 circuits; Digital and Logisim-evolution on 9, engines only, no UI (`Research_Notes.md` 3b+) | **Mostly done.** Needs one more visual simulator and Verilator on the same rows |
+| Why is an editable engine fast or slow (counters, not only time)? | ESSENT and LiveSim explain it for compiled code (instruction cache); Maurer 1996-2000 on old machines | Ablation and counters on 24 netlists, two CPUs | **Open and mostly done** |
+| When is a zero-delay loop proven endless? | Fixed limits everywhere; LECSIM 2^m + 1; Dahlgren repairs without proof | V+1 proof, worst cases for 2V and k+1 (`Sweep_Methods.md` 20), repeated-state test in Python | **Open, half done.** The exponential worst case is known in theory (Brzozowski and Seger); its use on simulator limits was not found |
+| Flops built from plain gates, right and fast in one ordered sweep | LECSIM, Guo 2023 (library cells), Fsimac (57 gates) | New order, 174 circuits | **Open, scratch only** |
+| Does checking against a reference find wrong answers in teaching simulators? | Not found | All-gate checks for Darion; Digital fails on a plain latch (Claim 3d) | **Open.** Small extra study |
+| Judge for student circuits | Course graders with test vectors for Logisim; no paper found in two short searches | Judge prototype | Open, but a separate education paper |
 
-When writing the paper, the contributions should be framed around these concrete, defensible pillars:
-
-1. **The Single-Invariant Masked Accumulator (SIMA):**
-   - Unifies all eight elementary logic gates into a single 3-tuple parameter vector $(\text{seed}, \text{mask}, \text{inv})$, evaluating parity via a bitwise mask (`mask = 0x01`) and dual-inversion via bitwise XOR (`flags & 1`).
-   - The entire gate library evaluates through a single, uniform branchless instruction: `bool(logic & mask) ^ (flags & 1)`.
-   - Eliminates virtual method tables (`vtable`); all gates share one flat array and one evaluation rule. The benefit of the rule over a `switch(type)` evaluator was isolated on 2026-10-20/21: 1.1-1.7x in the real engine (Claim 1) and 1.35-1.5x in the harness on real circuits (Claim 13).
-
-2. **Microarchitectural Data-Oriented Design (DOD):**
-   - Gates are packed into an exact 24-byte POD struct (`static_assert(sizeof(CPP_Gate) == 24)`). Field order inside the first 8 bytes is not a result.
-   - Re-allocates gates in physical memory based on Kahn's topological sort to improve locality. IPC is not an achievement: the 4+ IPC figures come from tiny L1-resident chains, and real `hyp.v` runs at IPC 1.3–1.5.
-   - The defensible systems result is the **size crossover versus compiled simulation** (compiled-code footprint versus instruction cache), not the struct layout. *(Superseded 2026-10-22: these Verilator numbers came from its blocking lowering of the library's UDP flops, which is wrong and slow; with a correct flop model Verilator is faster on all 88 master-test circuits. See Claim 9 in `research/Claims.md`.)*
-
-3. **Dynamic Bounded Topological Sweep (`sweep`) with Back-Edge Escape:**
-   - Bridges the gap between static oblivious simulation (which evaluates $0 \dots N-1$ unconditionally) and levelized event scheduling (which incurs queue overhead).
-   - Dynamically bounds linear evaluation to the active range $[\text{curr}, \text{threshold}]$, dynamically expanding as downstream gates trigger.
-   - Detects topological backward edges (`target <= curr`) and automatically hands them off to the double-buffered wavefront engine (`propagate`), combining L1 prefetch throughput on DAG sub-cones with robust cyclic resolution.
-
-4. **Two-Tier Dynamic Oscillation Budgeting with Non-Fatal Promotion:**
-   - Formulates a two-tier wave budget: a $|V|+1$ pigeonhole bound for pure DAGs (sound, zero false positives on acyclic circuits, but loose compared with circuit depth) and a $2|V|$ heuristic for sequential feedback (unproven).
-   - Replaces fatal simulator crashes with non-fatal promotion of oscillating wavefronts into an asynchronous timed priority queue with load-dependent gate delays.
-
-5. **Inertial Delay Glitch Absorption ("Shock Absorber"):**
-   - Implements $O(1)$ inertial delay filtering via timestamp validation (`if task.time < gate_clocks[origin]: return;`).
-   - Prevents transient race-condition spikes from triggering event avalanches, absorbing narrow glitches in-place.
-
-6. **Zero-Overhead Decoupled Visual-AOS Architecture:**
-   - Bridges the gap between interactive schematic CAD and industrial batch simulation.
-   - Decouples a dynamic PySide6 GUI from a native C++ simulation core using integer locations and a visual-queue deque. This is sound engineering, not a research contribution; the core is single-threaded, so there is nothing to be "lockless" about.
-
----
+**Features tested for this:**
+- **IC nesting is free, but flattening is a standard idea.** `build_ic` removes the pins of inner ICs. A 1,024-bit adder runs equally fast with ICs of 2 to 1,024 bits (0.11 us per change with `propagate`). Against no ICs at all: 1.0-1.1x slower with `propagate`, 1.5-1.9x with today's sweep, because the remaining pins are gates. Good supporting table, not a gap.
+- **Truth tables are right on loop-free circuits, but not a gap.** 8.8 million rows, 0 wrong. A plain Python evaluator that handles all rows at once is 80-290x faster on 16 inputs, so there is no speed claim.
+- **Bug:** `truthTable()` changes the circuit. On a latch it flipped the stored bit; on b14 it changed 2,207 of 14,263 gates. It also gives a table for circuits with memory, where a row depends on the rows before it.
+- **Macros:** left out until the refactor.
 
 ## 5. Ready-to-Cite Bibliography (BibTeX Format)
 
@@ -540,7 +353,8 @@ When writing the paper, the contributions should be framed around these concrete
   title     = {Efficiently Exploiting Low Activity Factors to Accelerate {RTL} Simulation},
   booktitle = {Proceedings of the 57th ACM/IEEE Design Automation Conference (DAC)},
   pages     = {1--6}, year = {2020},
-  doi       = {10.1109/DAC18072.2020.9218632}
+  doi       = {10.1109/DAC18072.2020.9218632},
+  note      = {Read in full, 2026-12-23.}
 }
 
 @article{ulrich1969exclusive,
@@ -551,13 +365,47 @@ When writing the paper, the contributions should be framed around these concrete
   doi     = {10.1145/362848.362870}
 }
 
+@inproceedings{surkolay2000fsimac,
+  author    = {Susmita Sur-Kolay and Marly Roncken and Ken Stevens and Parimal Pal Chaudhuri and Rob Roy},
+  title     = {{Fsimac}: a fault simulator for asynchronous sequential circuits},
+  booktitle = {Proceedings of the Ninth Asian Test Symposium},
+  pages     = {114--119}, year = {2000},
+  doi       = {10.1109/ATS.2000.893612},
+  note      = {Title, authors, pages and DOI from Crossref, 2026-12-23. Section 4 (feedback identification) read.}
+}
+
+@inproceedings{guo2023general,
+  author    = {Zizheng Guo and Zuodong Zhang and Xun Jiang and Wuxi Li and Yibo Lin and Runsheng Wang and Ru Huang},
+  title     = {General-Purpose Gate-Level Simulation with Partition-Agnostic Parallelism},
+  booktitle = {2023 60th ACM/IEEE Design Automation Conference (DAC)},
+  pages     = {1--6}, year = {2023},
+  doi       = {10.1109/DAC56929.2023.10247907},
+  note      = {Verified on Crossref, 2026-12-23. Loop and levelization parts read.}
+}
+
+@inproceedings{dahlgren1996oscillation,
+  author    = {Peter Dahlgren},
+  title     = {Oscillation control in logic simulation using dynamic dominance graphs},
+  booktitle = {Proceedings of the 33rd Design Automation Conference (DAC)},
+  pages     = {155--160}, year = {1996},
+  doi       = {10.1145/240518.240547},
+  note      = {From Crossref, 2026-12-23; Read in full.}
+}
+
+@misc{chen2025gsim,
+  author    = {Lu Chen and Dingyi Zhao and Zihao Yu and Ninghui Sun and Yungang Bao},
+  title     = {{GSIM}: Accelerating {RTL} Simulation for Large-Scale Designs},
+  year      = {2025}, eprint = {2508.02236}, archivePrefix = {arXiv},
+  note      = {From the arXiv copy; add the DAC 2025 pages and DOI before citing. Evaluation parts read.}
+}
+
 @inproceedings{wang1990lecsim,
   author    = {Zhicheng Wang and Peter M. Maurer},
   title     = {{LECSIM}: A Levelized Event Driven Compiled Logic Simulator},
   booktitle = {Proceedings of the 27th ACM/IEEE Design Automation Conference (DAC)},
   pages     = {491--496}, year = {1990},
   doi       = {10.1145/123186.123349},
-  note      = {Read from the tech-report version: Z. Wang, USF VCAPP Lab Technical Report DA-19, 1988.}
+  note      = {Read in full: the DAC paper and the tech-report version (Z. Wang, USF VCAPP Lab Technical Report DA-19, 1988).}
 }
 
 @article{szygenda1975digital,
@@ -780,17 +628,47 @@ When writing the paper, the contributions should be framed around these concrete
   doi       = {10.1145/3375258.3375272},
   note      = {Verified on Crossref (title "DigitalJS: a Visual Verilog Simulator for Teaching"). Not read.}
 }
+@thesis{savolainen2020comparison,
+  author      = {Savolainen, Ville},
+  title       = {Digital logic simulator comparison in educational purpose},
+  type        = {Bachelor's thesis},
+  institution = {University of Oulu},
+  year        = {2020}
+}
+
+@misc{burghoorn2026vogls,
+  author = {Burghoorn, Gijs and Buhan, Ileana and Batina, Lejla},
+  title  = {Vogls: a Fast Interactive Full-timing Simulator for Pre-silicon Power Side-Channel Analysis},
+  year   = {2026},
+  note   = {arXiv:2607.15782. Design and results read.}
+}
+
+@inproceedings{skinner2020livesim,
+  author    = {Skinner, Haven and Trapani Possignolo, Rafael and Wang, Sheng-Hong and Renau, Jose},
+  title     = {{LiveSim}: A Fast Hot Reload Simulator for {HDLs}},
+  booktitle = {ISPASS},
+  year      = {2020},
+  doi       = {10.1109/ISPASS48437.2020.00028},
+  note      = {Read in full.}
+}
+
+@inproceedings{hallsby2026repl,
+  author    = {Hallsby, Karl and Dinda, Peter},
+  title     = {Hardware Deserves a {REPL}},
+  booktitle = {LATTE},
+  year      = {2026}
+}
 ```
 
 ---
 
 ## 6. Draft "Related Work" section (rewritten 2026-10-22)
 
-The earlier draft here contained claims nothing in the repository supports ("GC pauses", educational tools that "degrade severely", commercial tools "burdened by legacy polymorphic codebases", "Darion introduces a pure data-oriented architecture to logic simulation", Bryant cited for zero-delay loops, the refuted low-activity story). It is replaced by the draft below. Every factual sentence is backed by a paper in `~/Github/darion_research_papers` or by section 0; citations marked (not read) must be read before submission or cited only for their metadata-level content.
+Rewrite the sweep sentences after the next task (`Sweep_Methods.md` section 18): the new `optimize()` does analyse loops, and GSIM has to be cited. Citations marked "not read" must be read before submission.
 
 > ### Related Work
 >
-> **Event-driven and levelized simulation.** Event-driven gate simulation goes back to Ulrich's selective trace \cite{ulrich1969exclusive}: only a small fraction of elements is active at once, activity travels in waves from active elements to their destinations, and a per-element schedule marker prevents double scheduling. Levelized compiled simulation evaluates every gate in topological order and is fast when activity is high; LECSIM combines levelized order with event scheduling, but must find strongly connected components and break feedback paths before it can levelize, iterates feedback blocks under a fixed cap, and names recompilation after each circuit change as its major problem \cite{wang1990lecsim}. Maurer showed that a fixed, interpreted engine can run within a small factor of its compiled form while giving first results an order of magnitude sooner \cite{maurer1996compiled}. Modern compiled simulators such as Verilator \cite{verilator_veripool} and activity-aware generators such as ESSENT \cite{beamer2020exploiting} occupy the high-throughput end. Darion keeps a levelized walk (`sweep`) and an event-driven wave engine (`propagate`) over one array; back edges found at run time are handed from the first to the second, a test LECSIM already used, without any loop analysis beforehand.
+> **Event-driven and levelized simulation.** Event-driven gate simulation goes back to Ulrich's selective trace \cite{ulrich1969exclusive}: only a small fraction of elements is active at once, activity travels in waves from active elements to their destinations, and a per-element schedule marker prevents double scheduling. Levelized compiled simulation evaluates every gate in topological order and is fast when activity is high; LECSIM combines levelized order with event scheduling, but must find strongly connected components and break feedback paths before it can levelize, iterates feedback blocks under a fixed cap, and names recompilation after each circuit change as its major problem \cite{wang1990lecsim}. Maurer showed that a fixed, interpreted engine can run within a small factor of its compiled form while giving first results an order of magnitude sooner \cite{maurer1996compiled}. Modern compiled simulators such as Verilator \cite{verilator_veripool} and activity-aware generators such as ESSENT \cite{beamer2020exploiting} occupy the high-throughput end. Darion keeps a levelized walk (`sweep`) and an event-driven wave engine (`propagate`) over one array; back edges found at run time are handed from the first to the second, a test LECSIM already used.
 >
 > **Counting-based gate evaluation.** Counting the inputs at a gate's dominant value is classical \cite{schuler1972nand}; Maurer's Inversion Algorithm processes AND/NAND/OR/NOR by such a count, XOR/XNOR/NOT/BUFFER by input changes alone, defers output inversion, and removes net values \cite{maurer1994inversion, maurer1999patent}. His EVCF technique then removes state-testing code by holding all state in code addresses, an idea he motivated by virtual-function dispatch replacing type codes \cite{maurer2000event}. Teiche evaluates mixed gate types branch-free in compiled SIMD code by summing inputs and indexing a table \cite{teiche2019simd}. SIMA keeps one incrementally maintained count of inputs equal to a seed value, and evaluates all eight elementary gates by one masked AND and an inversion bit, with a type-agnostic edge update and every gate's value kept for observation. To our knowledge this formulation is new; the counting idea is not.
 >

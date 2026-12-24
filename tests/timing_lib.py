@@ -45,9 +45,9 @@ NARY = (AND, NAND, OR, NOR, XOR, XNOR)
 SINGLE = (BUF, NOT)
 
 # ---- the documented delay model: d = G[type] + FI[type]*fan_in + FO[type]*fan_out ----
-G_DELAY = {AND: 3, NAND: 2, OR: 3, NOR: 2, XOR: 4, XNOR: 4, BUF: 2, NOT: 1, PIN_IN: 0, VAR: 0, PIN_OUT: 0}
-FI_DELAY = {AND: 1, NAND: 1, OR: 2, NOR: 2, XOR: 2, XNOR: 2}
-FO_DELAY = {AND: 1, NAND: 1, OR: 1, NOR: 1, XOR: 2, XNOR: 2, BUF: 1, NOT: 1, PIN_IN: 1, PIN_OUT: 1}
+G_DELAY = {AND: 45, NAND: 23, OR: 25, NOR: 0, XOR: 1, XNOR: 1, BUF: 52, NOT: 21, PIN_IN: 0, VAR: 0, PIN_OUT: 0}   # ps, from GSCLib 3.0
+FI_DELAY = {AND: 4, NAND: 4, OR: 16, NOR: 19, XOR: 30, XNOR: 30}
+FO_DELAY = {AND: 12, NAND: 12, OR: 12, NOR: 12, XOR: 14, XNOR: 14, BUF: 6, NOT: 12, PIN_IN: 12, PIN_OUT: 12}
 
 
 def spec_delay(kind, fanin, fanout):

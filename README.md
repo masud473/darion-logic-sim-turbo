@@ -13,7 +13,7 @@ Darion Logic Sim is a Python-based digital logic simulator featuring a PySide6 v
 - For wiring components, pin-to-pin approach is used instead of manual path-drawing for a smoother design experience. Created wires will path-find to maintain a clean layout without clutter.
 - Simulation speed can be controlled to view and diagnose circuit propagation in great detail.
 - Projects can be converted and reused as integrated circuits (IC) to build large complex systems.
-- Runs locally without any the need of internet connection.
+- Runs locally without any need for an internet connection.
 - Cross-platform compatibility.
 
 ---
@@ -35,7 +35,7 @@ env\Scripts\activate.bat
 **2. Install dependencies:**
 
 ```bash
-pip install pyside6 setuptools cython psutil orjson
+pip install pyside6 setuptools cython psutil orjson aioconsole
 ```
 
 **3. Build the Cython Reactor (Optional):** The pure Python engine runs out of the box. The high-performance Reactor requires C++ compilation via Cython.
@@ -59,7 +59,7 @@ python main.py
 **Command Line Interface (CLI):** Run the simulator in a headless state. Upon starting, you can select which backend to use.
 
 ```bash
-python interface/CLI.py
+python tests/CLI.py
 ```
 
 ---

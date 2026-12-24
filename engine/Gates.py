@@ -250,7 +250,7 @@ class Gate:
         self.mark=True
 
     def set_pulse(self,val:int,time_type:int):
-        if self.id!=VARIABLE_ID or time_type<0 or time_type>65000:
+        if self.id!=VARIABLE_ID or time_type<0 or time_type>1e7:
             return False
         self.book[time_type]=val
         return True

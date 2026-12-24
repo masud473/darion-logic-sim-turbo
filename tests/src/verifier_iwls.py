@@ -45,6 +45,8 @@ except ImportError:
     except ImportError:
         from tests.iwls_sequential_harness import parse_iwls_ports, find_gsclib_path, find_reset_port, verilator_gsclib, verilator_make_jobs
 
+from reset_hold import reset_holds, hold, assert_reset   # tests/src is on sys.path (above)
+
 
 def dump_json_file(filepath, obj, indent=True):
     with open(filepath, 'w', encoding='utf-8') as f:
@@ -444,9 +446,7 @@ def verify_circuit(v_file: str, vector_count: int = 1000, seed: int = 42,
     filename = os.path.basename(v_file)
     module_name, port_decls, flat_inputs, flat_outputs, clock_idx, clock_port_name = parse_iwls_ports(v_file)
 
-    reset_idx, reset_name, is_active_low = find_reset_port(flat_inputs)
-    assert_val = 0 if is_active_low else 1
-    deassert_val = 1 if is_active_low else 0
+    holds = reset_holds(v_file, flat_inputs)   # {input index: deasserted value}, polarity from reset_hold.json
 
     if vectors is not None:
         raw_vectors = list(vectors)
@@ -462,13 +462,11 @@ def verify_circuit(v_file: str, vector_count: int = 1000, seed: int = 42,
         for i in range(warmup_count):
             w_vec = [0] * len(flat_inputs)
             if i < reset_cycles:
-                if reset_idx != -1:
-                    w_vec[reset_idx] = assert_val
+                assert_reset(w_vec, holds)
                 if clock_idx != -1:
                     w_vec[clock_idx] = 0
             else:
-                if reset_idx != -1:
-                    w_vec[reset_idx] = deassert_val
+                hold(w_vec, holds)
                 if clock_idx != -1:
                     w_vec[clock_idx] = (i - reset_cycles) % 2
             raw_vectors.append(w_vec)
@@ -476,9 +474,7 @@ def verify_circuit(v_file: str, vector_count: int = 1000, seed: int = 42,
         # Measured vectors: setup (clk=0) then trigger (clk=1) with reset deasserted
         rng = random.Random(seed)
         for _ in range(vector_count):
-            base_vec = [rng.randint(0, 1) for _ in range(len(flat_inputs))]
-            if reset_idx != -1:
-                base_vec[reset_idx] = deassert_val
+            base_vec = hold([rng.randint(0, 1) for _ in range(len(flat_inputs))], holds)
             if clock_idx != -1:
                 setup = list(base_vec)
                 setup[clock_idx] = 0

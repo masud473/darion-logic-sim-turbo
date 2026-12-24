@@ -732,7 +732,7 @@ async def run_homogeneous_suite(gate_type):
         )
         if has_sweep:
             if args.perf_pass in [None, 'sweep']:
-                c_swp, start_swp = build_random_dag(size, mode=mode_name, fanout=args.dag_fanout, seed=args.dag_seed)
+                c_swp, start_swp = build_homogeneous_chain(size, gate_type, tree=getattr(args, 'tree', False))
                 c_swp.simulate(Const.COMPILE)
                 Const.set_MODE(Const.COMPILE)
                 c_swp.optimize()

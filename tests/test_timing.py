@@ -367,19 +367,19 @@ def test_sr_latch_pulse_width():
 
         return nor_q.output, nor_qb.output
 
-    # Under-driven pulses (< 8 ticks) FAIL to flip the latch in physical silicon!
-    q_sub, qb_sub = eval_latch_pulse(4)  # 4 ticks: FAILS TO SET (remains Q=0)
-    q_sup, qb_sup = eval_latch_pulse(10) # 10 ticks: SUCCEEDS (sets Q=1)
+    # Under-driven pulses (< 51 ticks) FAIL to flip the latch in physical silicon!
+    q_sub, qb_sub = eval_latch_pulse(25)  # 25 ticks: FAILS TO SET (remains Q=0)
+    q_sup, qb_sup = eval_latch_pulse(70) # 70 ticks: SUCCEEDS (sets Q=1)
 
     sub_failed = (q_sub == 0 and qb_sub == 1)
     sup_passed = (q_sup == 1 and qb_sup == 0)
 
-    print(f"  Pulse Width =  4 ticks (< threshold 8): Q={q_sub}, Q_bar={qb_sub} -> [FAIL TO SET] Latch ignored pulse")
-    print(f"  Pulse Width = 10 ticks (>= threshold 8): Q={q_sup}, Q_bar={qb_sup} -> [PASS] Latch flipped to Q=1")
+    print(f"  Pulse Width = 25 ticks (< threshold 51): Q={q_sub}, Q_bar={qb_sub} -> [FAIL TO SET] Latch ignored pulse")
+    print(f"  Pulse Width = 70 ticks (>= threshold 51): Q={q_sup}, Q_bar={qb_sup} -> [PASS] Latch flipped to Q=1")
     verdict = "PASS" if (sub_failed and sup_passed) else "FAIL"
-    print(f"VERDICT: [{verdict}] Inertial pulse attenuation threshold verified at 8 ticks\n")
+    print(f"VERDICT: [{verdict}] Inertial pulse attenuation threshold verified at 51 ticks\n")
     register_result(5, "SR NOR Latch", "Cross-Coupled NOR Gates", verdict,
-                    "Sub-Threshold Pulse Rejection (<8 ticks)", "Pulses <8 ticks fail to set latch; >=8 ticks set Q=1")
+                    "Sub-Threshold Pulse Rejection (<51 ticks)", "Pulses <51 ticks fail to set latch; >=51 ticks set Q=1")
 
 
 # ==============================================================================
@@ -424,19 +424,19 @@ def test_dff_clock_pulse_width():
 
         return dff.outputs[0].output, dff.outputs[1].output
 
-    q_narrow, qb_narrow = eval_dff_clk_width(5) # 5 ticks < 7: FAILS TO CLOCK
-    q_wide, qb_wide = eval_dff_clk_width(12)    # 12 ticks >= 7: SUCCEEDS
+    q_narrow, qb_narrow = eval_dff_clk_width(40) # 40 ticks < 56: FAILS TO CLOCK
+    q_wide, qb_wide = eval_dff_clk_width(90)     # 90 ticks >= 56: SUCCEEDS
 
     clock_width_violation = (q_narrow == 0 and qb_narrow == 1)
     clock_width_satisfied = (q_wide == 1 and qb_wide == 0)
     passed = clock_width_violation and clock_width_satisfied
 
-    print(f"  Narrow Clock (5 ticks < 7): Q={q_narrow}, Q_bar={qb_narrow} -> [CIRCUIT FAILED] Clock pulse too narrow to latch")
-    print(f"  Valid Clock  (12 ticks >= 7): Q={q_wide}, Q_bar={qb_wide} -> [CIRCUIT PASSED] Latch successfully updated")
+    print(f"  Narrow Clock (40 ticks < 56): Q={q_narrow}, Q_bar={qb_narrow} -> [CIRCUIT FAILED] Clock pulse too narrow to latch")
+    print(f"  Valid Clock  (90 ticks >= 56): Q={q_wide}, Q_bar={qb_wide} -> [CIRCUIT PASSED] Latch successfully updated")
     verdict = "PASS" if passed else "FAIL"
-    print(f"VERDICT: [{verdict}] Physical clock pulse threshold verified at 7 ticks\n")
+    print(f"VERDICT: [{verdict}] Physical clock pulse threshold verified at 56 ticks\n")
     register_result(6, "D Flip-Flop (IC)", "Master-Slave DFF Clock Width", verdict,
-                    "Clock Pulse Width Violation (<7 ticks)", "Narrow clock pulses (<7 ticks) fail to latch data")
+                    "Clock Pulse Width Violation (<56 ticks)", "Narrow clock pulses (<56 ticks) fail to latch data")
 
 
 # ==============================================================================
@@ -454,7 +454,7 @@ def test_glitch_clocked_dff():
 
     # In zero-delay logic: AND(X, ~X) is 0 identically. Clock never transitions.
     # In real hardware: Reconvergent fanout produces a dynamic hazard glitch.
-    # The hazard pulse is 2 ticks per inverter: 3 inverters -> 6 ticks (< 7, filtered), 5 -> 10 ticks (>= 7, triggers).
+    # The hazard pulse is 33 ticks per inverter: 1 inverter -> 33 ticks (< 56, filtered), 3 -> 99 ticks (>= 56, triggers).
     # The glitch pulses the clock pin, flipping Q from 0 to 1!
     def run_glitch_clock(num_inverters):
         c = Circuit.Circuit()
@@ -489,11 +489,11 @@ def test_glitch_clocked_dff():
 
         return q_before, q_after
 
-    q0_narrow, q1_narrow = run_glitch_clock(3) # 3 inverters: 6-tick glitch < 7 -> Ignored
-    q0_wide, q1_wide = run_glitch_clock(5)     # 5 inverters: 10-tick glitch >= 7 -> Flips Q=1!
+    q0_narrow, q1_narrow = run_glitch_clock(1) # 1 inverter: 33-tick glitch < 56 -> Ignored
+    q0_wide, q1_wide = run_glitch_clock(3)     # 3 inverters: 99-tick glitch >= 56 -> Flips Q=1!
 
-    print(f"  3-Inverter Hazard (6 ticks): Q_before={q0_narrow}, Q_after={q1_narrow} -> [PASS] Glitch filtered")
-    print(f"  5-Inverter Hazard (10 ticks): Q_before={q0_wide}, Q_after={q1_wide} -> [HARDWARE FAILURE] Glitch triggered clock!")
+    print(f"  1-Inverter Hazard (33 ticks): Q_before={q0_narrow}, Q_after={q1_narrow} -> [PASS] Glitch filtered")
+    print(f"  3-Inverter Hazard (99 ticks): Q_before={q0_wide}, Q_after={q1_wide} -> [HARDWARE FAILURE] Glitch triggered clock!")
     print(f"  Circuit Specification: Q must remain 0. Actual Output: Q = {q1_wide}")
 
     # The CIRCUIT FAILED its logic specification because of a physical hazard glitch!
@@ -501,7 +501,7 @@ def test_glitch_clocked_dff():
     verdict = "HARDWARE FAIL (Physical Timing Defect)" if circuit_failed else "PASS (Spec Met)"
     print(f"CIRCUIT VERDICT: [{verdict}] Glitch physically corrupted output state from 0 to 1\n")
     register_result(7, "Glitch-Clocked DFF", "Reconvergent Hazard -> DFF Clock", verdict,
-                    "Glitch-Induced Clock Trigger", "Glitch >= 7 ticks triggered clock pin; output Q corrupted to 1")
+                    "Glitch-Induced Clock Trigger", "Glitch >= 56 ticks triggered clock pin; output Q corrupted to 1")
 
 
 # ==============================================================================
@@ -518,7 +518,7 @@ def test_toggle_counter_overclocking():
         return
 
     # T-Flip-Flop: D = XOR(Q, 1). Toggles on each clock edge.
-    # Minimum working clock period = 39 ticks.
+    # Minimum working clock period = 332 ticks.
     def eval_clock_frequency(half_period, cycles=6):
         c = Circuit.Circuit()
         dff = c.getIC(dff_path)
@@ -550,19 +550,19 @@ def test_toggle_counter_overclocking():
         return history
 
     expected_pattern = [1, 0, 1, 0, 1, 0]
-    out_overclocked = eval_clock_frequency(8)   # Period 16: Setup violation / narrow clock
-    out_feedback_err = eval_clock_frequency(12) # Period 24: Feedback not settled
-    out_safe = eval_clock_frequency(22)         # Period 44: Safe frequency, perfect toggle
+    out_overclocked = eval_clock_frequency(60)   # Period 120: Setup violation / narrow clock
+    out_feedback_err = eval_clock_frequency(120) # Period 240: Feedback not settled
+    out_safe = eval_clock_frequency(200)         # Period 400: Safe frequency, perfect toggle
 
-    print(f"  Overclocked Period 16: Output={out_overclocked} != {expected_pattern} -> [CIRCUIT FAILED] Frozen/lost toggles")
-    print(f"  Overclocked Period 24: Output={out_feedback_err} != {expected_pattern} -> [CIRCUIT FAILED] Feedback race error")
-    print(f"  Safe Clock  Period 44: Output={out_safe} == {expected_pattern} -> [CIRCUIT PASSED] Clean toggle")
+    print(f"  Overclocked Period 120: Output={out_overclocked} != {expected_pattern} -> [CIRCUIT FAILED] Frozen/lost toggles")
+    print(f"  Overclocked Period 240: Output={out_feedback_err} != {expected_pattern} -> [CIRCUIT FAILED] Feedback race error")
+    print(f"  Safe Clock  Period 400: Output={out_safe} == {expected_pattern} -> [CIRCUIT PASSED] Clean toggle")
 
     circuit_failed = (out_overclocked != expected_pattern)
     verdict = "HARDWARE FAIL (Physical Timing Defect)" if circuit_failed else "PASS (Spec Met)"
     print(f"CIRCUIT VERDICT: [{verdict}] Counter suffered setup/hold violation when overclocked\n")
     register_result(8, "Toggle Counter", "DFF + XOR Feedback", verdict,
-                    "Setup/Hold Timing Violation", f"Overclocked Period < 39 ticks caused output corruption {out_overclocked}")
+                    "Setup/Hold Timing Violation", f"Overclocked Period < 332 ticks caused output corruption {out_overclocked}")
 
 
 # ==============================================================================
@@ -643,8 +643,8 @@ def test_wave_collision_overclocked():
         print("  Skipping: VerilogRunner not available.")
         return
 
-    # In c432 (203 Gates), the longest structural path is 151 ticks.
-    # If Vector 1 is injected at t=50 (before Vector 0 settles),
+    # In c432 (203 Gates), the longest structural path is 1369 ticks.
+    # If Vector 1 is injected at t=450 (before Vector 0 settles),
     # fast paths of Vector 1 collide with slow paths of Vector 0, corrupting the output!
     v_path = "tests/ISCAS85/c432.v"
     runner_ref = VerilogRunner(v_path, Circuit.Circuit, Const, is_reactor=True)
@@ -666,28 +666,28 @@ def test_wave_collision_overclocked():
     for pair in batch0:
         runner_timed.circuit.toggle_timed(pair[0], pair[1], delay=0)
 
-    # Advance to t=50
-    runner_timed.circuit.drain_timed_queue(max_time=50)
+    # Advance to t=450
+    runner_timed.circuit.drain_timed_queue(max_time=450)
 
-    # Stream vector 1 at t=50 (overclocked input wave)
+    # Stream vector 1 at t=450 (overclocked input wave)
     for pair in batch1:
         runner_timed.circuit.toggle_timed(pair[0], pair[1], delay=0)
 
-    # Sample output at t=150 (when Vector 0 was scheduled to settle)
-    runner_timed.circuit.drain_timed_queue(max_time=150)
-    out_at_150 = [int(g.output) for g in runner_timed.output_objects]
+    # Sample output at t=1350 (when Vector 0 was scheduled to settle)
+    runner_timed.circuit.drain_timed_queue(max_time=1350)
+    out_at_1350 = [int(g.output) for g in runner_timed.output_objects]
 
     # Vector 0's output was destroyed by Vector 1!
-    v0_corrupted = (out_at_150 != ref_out0)
-    print(f"  c432 Longest Path: 151 ticks. Vector 1 streamed at t = 50 ticks.")
-    print(f"  Sampled Output at t = 150: {out_at_150}")
+    v0_corrupted = (out_at_1350 != ref_out0)
+    print(f"  c432 Longest Path: 1369 ticks. Vector 1 streamed at t = 450 ticks.")
+    print(f"  Sampled Output at t = 1350: {out_at_1350}")
     print(f"  Expected Vector 0 Output: {ref_out0}")
     print(f"  Output Corrupted?          {v0_corrupted} (Vector 1 destroyed Vector 0)")
 
     verdict = "HARDWARE FAIL (Physical Timing Defect)" if v0_corrupted else "PASS (Spec Met)"
     print(f"CIRCUIT VERDICT: [{verdict}] Wave collision destroyed intermediate data without pipeline registers\n")
     register_result(10, "Wave Collision", "c432 (203 Gates) Streamed Inputs", verdict,
-                    "Combinational Wave Collision", "Vector 1 injected at t=50 destroyed Vector 0 output at t=150")
+                    "Combinational Wave Collision", "Vector 1 injected at t=450 destroyed Vector 0 output at t=1350")
 
 
 # ==============================================================================
@@ -753,8 +753,8 @@ def test_ripple_counter_decoder_glitch():
 
     # In a 2-bit ripple counter driving a decoder:
     # When transitioning 1 -> 2, Q0 drops 1 -> 0 before Q1 rises 0 -> 1.
-    # An intermediate false state (0, 0) appears for 9 ticks!
-    # Channel Y0 emits a false 9-tick glitch spike on the decoded bus!
+    # An intermediate false state (0, 0) appears for a short time!
+    # Channel Y0 emits a false glitch spike on the decoded bus!
     c = Circuit.Circuit()
     dff0 = c.getIC(dff_path)
     dff1 = c.getIC(dff_path)
@@ -772,7 +772,9 @@ def test_ripple_counter_decoder_glitch():
     c.connect(xor1, dff1.outputs[0].location, 0)
     c.connect(xor1, const_1.location, 1)
     c.connect(dff1.inputs[1], xor1.location, 0)
-    c.connect(dff1.inputs[0], dff0.outputs[1].location, 0)
+    # buffered stage clock: without the buffer the skew is shorter than the decoder's AND delay and is filtered
+    ckbuf = c.getcomponent(Const.BUFFER_ID); c.setlimits(ckbuf, 1); c.connect(ckbuf, dff0.outputs[1].location, 0)
+    c.connect(dff1.inputs[0], ckbuf.location, 0)
 
     inv_q0 = c.getcomponent(Const.NOT_ID); c.setlimits(inv_q0, 1); c.connect(inv_q0, dff0.outputs[0].location, 0)
     inv_q1 = c.getcomponent(Const.NOT_ID); c.setlimits(inv_q1, 1); c.connect(inv_q1, dff1.outputs[0].location, 0)
@@ -790,14 +792,14 @@ def test_ripple_counter_decoder_glitch():
     # Step to count 1
     t0 = c.Global_Clock
     c.toggle_timed(clk_var.location, 1, delay=0)
-    c.drain_timed_queue(max_time=t0 + 25)
+    c.drain_timed_queue(max_time=t0 + 500)
     c.toggle_timed(clk_var.location, 0, delay=0)
-    c.drain_timed_queue(max_time=t0 + 50)
+    c.drain_timed_queue(max_time=t0 + 1000)
 
     # Step to count 2
     t0 = c.Global_Clock
     c.toggle_timed(clk_var.location, 1, delay=0)
-    c.drain_timed_queue(max_time=t0 + 25)
+    c.drain_timed_queue(max_time=t0 + 100)   # the glitch comes later, inside the loop below
     c.toggle_timed(clk_var.location, 0, delay=0)
 
     y0_glitch_detected = False
@@ -841,7 +843,7 @@ def test_pipeline_clock_skew():
 
     # 2-Stage Shift Register: DFF1 -> DFF2
     # In safe operation: 1 clock pulse advances data 1 stage (Q1=1, Q2=0).
-    # Under clock skew (clock to DFF2 delayed by >= 6 buffers):
+    # Under clock skew (clock to DFF2 delayed by >= 3 buffers):
     # Data races through BOTH stages in 1 clock cycle (Q1=1, Q2=1)!
     def run_skew(num_skew_buffers):
         c = Circuit.Circuit()
@@ -872,7 +874,7 @@ def test_pipeline_clock_skew():
 
         t0 = c.Global_Clock
         c.toggle_timed(clk.location, 1, delay=0)
-        c.drain_timed_queue(max_time=t0 + 25)
+        c.drain_timed_queue(max_time=t0 + 500)
         c.toggle_timed(clk.location, 0, delay=0)
         c.drain_timed_queue()
 
@@ -889,7 +891,7 @@ def test_pipeline_clock_skew():
     verdict = "HARDWARE FAIL (Physical Timing Defect)" if circuit_failed else "PASS (Spec Met)"
     print(f"CIRCUIT VERDICT: [{verdict}] Clock skew violated hold margin, corrupting pipeline state\n")
     register_result(13, "Clock Skew Race", "2-Stage Shift Register with Skewed Clock", verdict,
-                    "Hold-Time Race-Through", "Clock skew >= 6 buffers caused data to jump 2 stages on 1 clock edge")
+                    "Hold-Time Race-Through", "Clock skew >= 3 buffers caused data to jump 2 stages on 1 clock edge")
 
 
 # ==============================================================================
@@ -979,7 +981,7 @@ def test_pulse_train_charge_accumulation():
     c.toggle(x.location, 0)
     c.drain_timed_queue()
 
-    # Apply 5-pulse high frequency burst (Pulse width=1 tick, gap=1 tick, gate delay=4 ticks)
+    # Apply 5-pulse high frequency burst (Pulse width=1 tick, gap=1 tick, gate delay=52 ticks)
     for _ in range(5):
         t_start = c.Global_Clock
         c.toggle_timed(x.location, 1, delay=0)
@@ -992,7 +994,7 @@ def test_pulse_train_charge_accumulation():
     c.drain_timed_queue()
     des_output = buf.output
 
-    print(f"  Applied: 5-Pulse High-Frequency Burst (Width=1 tick, Gap=1 tick, Delay=4 ticks)")
+    print(f"  Applied: 5-Pulse High-Frequency Burst (Width=1 tick, Gap=1 tick, Delay=52 ticks)")
     print(f"  Observed DES Output: {des_output} (All 5 pulses discarded independently)")
     print("  LIMITATION ANALYSIS:")
     print("    In analog physics (SPICE), the pulse train charges C_load via RC integration,")
@@ -1019,10 +1021,10 @@ def test_ring_oscillator_overclocking():
 
     # In zero-delay logic: A ring oscillator either crashes the simulator (cyclic loop error)
     # or freezes execution.
-    # In Reactor: Timed priority queue models the true physical loop delay (20 ticks).
-    # Ring oscillator produces a clean 20-tick periodic clock square wave!
-    # However, when this natural 20-tick clock is fed to our T-Flip-Flop
-    # (whose XOR feedback needs a 39-tick minimum clock period), the flip-flop is physically overclocked!
+    # In Reactor: Timed priority queue models the true physical loop delay (242 ticks).
+    # Ring oscillator produces a clean 242-tick periodic clock square wave!
+    # However, when this natural 242-tick clock is fed to our T-Flip-Flop
+    # (whose XOR feedback needs a 332-tick minimum clock period), the flip-flop is physically overclocked!
     # Result: Flip-flop locks up at Q = 0 and fails to toggle!
     c = Circuit.Circuit()
 
@@ -1068,7 +1070,7 @@ def test_ring_oscillator_overclocking():
             q_values.append(dff.outputs[0].output)
         prev_clk = clk_val
 
-    print(f"  Ring Oscillator Natural Period: 20 ticks (Loop Delay: NAND 5t + INV 2t + INV 3t = 10t half-period)")
+    print(f"  Ring Oscillator Natural Period: 242 ticks (Loop Delay: NAND 43t + INV 33t + INV 45t = 121t half-period)")
     print(f"  Ring Clock Edges Generated: {clock_edges}")
     print(f"  DFF Counter Output History: {q_values}")
 
@@ -1079,7 +1081,7 @@ def test_ring_oscillator_overclocking():
     verdict = "HARDWARE FAIL (Physical Timing Defect)" if failed_to_toggle else "PASS (Spec Met)"
     print(f"CIRCUIT VERDICT: [{verdict}] Ring oscillator overclocked sequential counter, causing toggle corruption\n")
     register_result(16, "Ring Osc Overclock", "3-Gate Ring Osc -> T-DFF Counter", verdict,
-                    "Physical Overclocking Lockup", f"Ring osc period 20 ticks < 39 ticks DFF minimum period; output {q_values} != {expected}")
+                    "Physical Overclocking Lockup", f"Ring osc period 242 ticks < 332 ticks DFF minimum period; output {q_values} != {expected}")
 
 
 
@@ -1240,7 +1242,7 @@ def experiment(b, wave, until=None, icarus=True, warm=None):
     if icarus and ICARUS and not x.ties and not has_dup_pins(nodes) and (not cyc or warm is not None):
         last = max([w[0] for w in wave] + [0])
         if cyc:
-            margin, tail = 300, (until if until is not None else last + 400) - last + 50
+            margin, tail = 3000, (until if until is not None else last + 4000) - last + 500
         else:
             arr = max(sta_arrival(nodes))
             margin, tail = arr + 128, arr + 64
@@ -1494,12 +1496,13 @@ def b6():
         prev = b.gate(BUF, prev)
         chain.append(prev)
     b.start()
-    for w in (4, 5, 9):
+    d = spec_delay(BUF, 1, 1)
+    for w in (d + 1, d + 2, d + 6):
         x = experiment(b, [(5, v.location, 1), (5 + w, v.location, 0)])
         cm = gate_commits(x, chain[-1])
         lat = sum(spec_delay(BUF, 1, 1) for _ in range(63)) + spec_delay(BUF, 1, 0)
         check(cm == [(5 + lat, 1), (5 + w + lat, 0)], f"w={w}: {cm}")
-    return f"widths 4,5,9 arrive intact after {lat} ticks through 64 stages"
+    return f"widths d+1,d+2,d+6 (d={d}) arrive intact after {lat} ticks through 64 stages"
 
 
 @case("B7", "Property: consecutive committed changes of any gate are >= its delay apart (random DAGs, 40 circuits)")
@@ -1508,7 +1511,7 @@ def b7():
     checked = 0
     for trial in range(40):
         b = rand_dag(rng, 6, 40, allow_dup=True)
-        wave = rand_wave(rng, b, nvec=4, skew=25, gap=rng.choice([8, 20, 60]))
+        wave = rand_wave(rng, b, nvec=4, skew=250, gap=rng.choice([80, 200, 600]))
         x = experiment(b, wave, icarus=False)
         delays = node_delays(x.nodes)
         by = {}
@@ -1644,8 +1647,9 @@ def c1():
         periods[n] = 2 * half
     ns = sorted(periods)
     slopes = {periods[b_] - periods[a] for a, b_ in zip(ns, ns[1:])}
-    check(slopes == {16}, f"period must grow by 2*2*(dN=4)... got steps {slopes}")
-    return f"N=3:{periods[3]} N=7:{periods[7]} N=51:{periods[51]} ticks; every half-period identical; +16 ticks per +4 stages"
+    step = 8 * spec_delay(NOT, 1, 1)
+    check(slopes == {step}, f"period must grow by 2*2*(dN=4)... got steps {slopes}")
+    return f"N=3:{periods[3]} N=7:{periods[7]} N=51:{periods[51]} ticks; every half-period identical; +{step} ticks per +4 stages"
 
 
 @case("C2", "Ring oscillator load sensitivity: k extra loads on one NOT add exactly k*FO_NOT to the half-period")
@@ -1710,10 +1714,10 @@ def with_clock(high, low, start, build=None):
 
 @case("C4", "Built-in clock variable: exact asymmetric duty cycle and period over 2000 cycles; BUF follows by its delay")
 def c4():
-    high, low, start = 7, 3, 2
+    high, low, start = 130, 70, 20
     b, clk, buf = with_clock(high, low, start)
     t0 = b.c.Global_Clock
-    ev = b.eng.run(until=t0 + 10 * 2000 + 20)
+    ev = b.eng.run(until=t0 + (high + low) * 2000 + 200)
     edges = [(t - t0, v) for t, l, v in ev if l == clk.location]
     want = []
     for k in range(2000):
@@ -1723,7 +1727,7 @@ def c4():
     d = spec_delay(BUF, 1, 0)
     bedges = [(t - t0, v) for t, l, v in ev if l == buf.location]
     check(bedges[:len(want)] == [(t + d, v) for t, v in want], "buffer must lag the clock by its delay exactly")
-    return f"2000 cycles: rising edges at {start}+10k, falling at {start + high}+10k (high {high}, low {low}); BUF lags by {d}"
+    return f"2000 cycles: rising edges at {start}+{high + low}k, falling at {start + high}+{high + low}k (high {high}, low {low}); BUF lags by {d}"
 
 
 @case("C5", "A clock with both phases 0 never advances simulated time (synchronous drain does not terminate without max_time)", kind="limit")
@@ -1879,7 +1883,8 @@ def d3():
             if consensus:
                 check(ycm == [], f"m={m}: consensus term must remove the hazard, got {ycm}")
                 continue
-            check(dip == 2 + 3 * m, f"structural dip width {dip} != {2 + 3 * m}")
+            want = spec_delay(NOT, 1, 1) + m * spec_delay(BUF, 1, 1)
+            check(dip == want, f"structural dip width {dip} != {want}")
             d_or = dl[y.location]
             if dip > d_or:
                 check(ycm == [(off + d_or, 0), (on + d_or, 1)], f"m={m}: unexpected Y commits {ycm}")
@@ -1888,7 +1893,7 @@ def d3():
             else:
                 check(len(x.ties) >= 1, "dip == OR delay must be flagged as a tie")
             rows.append(f"m={m}:{dip}->{'dip' if ycm else ('tie' if dip == d_or else 'filt')}")
-    return "no consensus term " + " ".join(rows) + f" (OR delay 8); with consensus term: never"
+    return "no consensus term " + " ".join(rows) + f" (OR delay {d_or}); with consensus term: never"
 
 
 @case("D4", "XOR parity of 15 inputs: chain critical path O(n) vs balanced tree O(log n), exact path sums")
@@ -1947,11 +1952,11 @@ def dff_bench(d_init=0):
     return b, clk, d, b.c.gate_verse[q], b.c.gate_verse[qb]
 
 
-WARM_T = 80   # settled-state time after the initial flush pulse (clock 5..60)
+WARM_T = 1600   # settled-state time after the initial flush pulse (clock 100..1000)
 
 
 def warm_wave(clk):
-    return [(5, clk.location, 1), (60, clk.location, 0)]
+    return [(100, clk.location, 1), (1000, clk.location, 0)]
 
 
 def clock_wave(loc, start, period, cycles, high=None):
@@ -1970,30 +1975,19 @@ def value_at(trace, loc, t, init):
     return v
 
 
-def capture_point(tau, direction, check_icarus=True):
-    """D makes a 0->1 (direction 1) or 1->0 (0) transition at tau relative to the rising CLK edge."""
-    b, clk, d, q, qb = dff_bench(0 if direction else 1)
-    b.start()
-    T = 100
-    wave = warm_wave(clk) + [(T, clk.location, 1), (T + tau, d.location, direction),
-                             (T + 200, clk.location, 0)]
-    x = experiment(b, wave, icarus=check_icarus, warm=WARM_T)
-    return int(q.output), x
-
-
 _CHAR = {}
 
 
-def dff_curve(direction, icarus=False, lo=-30, hi=-2):
+def dff_curve(direction, icarus=False, lo=-450, hi=-10):
     """[(tau, captured, clk->Q)] for a D transition at tau relative to the rising CLK edge."""
     rows = []
     for tau in range(lo, hi + 1):
         b, clk, d, q, qb = dff_bench(0 if direction else 1)
         b.start()
-        wave = warm_wave(clk) + [(100, clk.location, 1), (100 + tau, d.location, direction),
-                                 (300, clk.location, 0)]
-        x = experiment(b, wave, icarus=icarus, warm=WARM_T)
-        qt = [t - 100 for t, l, v in x.trace if l == q.location and t >= 60 and v == direction]
+        wave = warm_wave(clk) + [(2000, clk.location, 1), (2000 + tau, d.location, direction),
+                                 (4000, clk.location, 0)]
+        x = experiment(b, wave, icarus=icarus and tau % 10 == 0, warm=WARM_T)
+        qt = [t - 2000 for t, l, v in x.trace if l == q.location and t >= 1200 and v == direction]
         captured = (int(q.output) == direction)
         rows.append((tau, captured, qt[0] if (captured and qt) else None))
     return rows
@@ -2020,17 +2014,17 @@ def dff_char():
 def e1():
     b, clk, d, q, qb = dff_bench(0)
     b.start()
-    wave = warm_wave(clk) + [(100, d.location, 1), (200, clk.location, 1), (300, clk.location, 0),
-                             (350, d.location, 0), (450, clk.location, 1), (550, clk.location, 0)]
+    wave = warm_wave(clk) + [(2000, d.location, 1), (4000, clk.location, 1), (6000, clk.location, 0),
+                             (7000, d.location, 0), (9000, clk.location, 1), (11000, clk.location, 0)]
     x = experiment(b, wave, warm=WARM_T)
     m = b.flat_map
     dl = node_delays(x.nodes)
     dd = lambda eid: dl[m[eid].location]
     # entry ids from DFF.json: 11,12 = slave gating NANDs, 13/14 = slave SR latch (Q, Q')
-    q_r = [t - 200 for t, l, v in x.trace if l == q.location and t >= 200 and v == 1][0]
-    qb_f = [t - 200 for t, l, v in x.trace if l == qb.location and t >= 200 and v == 0][0]
-    q_f = [t - 450 for t, l, v in x.trace if l == q.location and t >= 450 and v == 0][0]
-    qb_r = [t - 450 for t, l, v in x.trace if l == qb.location and t >= 450 and v == 1][0]
+    q_r = [t - 4000 for t, l, v in x.trace if l == q.location and t >= 4000 and v == 1][0]
+    qb_f = [t - 4000 for t, l, v in x.trace if l == qb.location and t >= 4000 and v == 0][0]
+    q_f = [t - 9000 for t, l, v in x.trace if l == q.location and t >= 9000 and v == 0][0]
+    qb_r = [t - 9000 for t, l, v in x.trace if l == qb.location and t >= 9000 and v == 1][0]
     check(q_r == dd(11) + dd(13), f"Q rise {q_r} != gates 11+13 = {dd(11) + dd(13)}")
     check(qb_f == dd(11) + dd(13) + dd(14), f"Q' fall {qb_f} != {dd(11) + dd(13) + dd(14)}")
     check(qb_r == dd(12) + dd(14), f"Q' rise {qb_r} != {dd(12) + dd(14)}")
@@ -2044,7 +2038,7 @@ def e1():
 def e2():
     out = {}
     for direction, name in ((1, "D rise"), (0, "D fall")):
-        rows = dff_curve(direction, icarus=True, lo=-30, hi=11)
+        rows = dff_curve(direction, icarus=True, lo=-450, hi=40)
         bits = "".join("1" if c else "0" for _, c, _ in rows)
         check(bits == "1" * bits.count("1") + "0" * bits.count("0"),
               f"{name}: capture result not a single step across tau: {bits}")
@@ -2060,7 +2054,7 @@ def e2():
     r, f = out["D rise"], out["D fall"]
     return (f"D rise: clk->Q={r[0]} for D earlier than {r[1]} ticks before the edge, then +1/tick until capture fails "
             f"(setup {r[2]}); D fall: clk->Q={f[0]}, knee {f[1]}, setup {f[2]}. No re-entrant window. "
-            f"All points cross-checked vs RefSim" + (" and Icarus" if ICARUS else ""))
+            f"All points cross-checked vs RefSim" + (", every 10th with Icarus" if ICARUS else ""))
 
 
 @case("E3", "Minimum clock pulse widths (high and low): sharp thresholds bounded by the gate delays on the capture path")
@@ -2068,12 +2062,12 @@ def e3():
     def high_pulse(w, flat=True):
         b, clk, d, q, qb = dff_bench(0)
         b.start()
-        wave = warm_wave(clk) + [(90, d.location, 1), (100, clk.location, 1), (100 + w, clk.location, 0)]
-        x = experiment(b, wave, warm=WARM_T)
+        wave = warm_wave(clk) + [(1800, d.location, 1), (2000, clk.location, 1), (2000 + w, clk.location, 0)]
+        x = experiment(b, wave, warm=WARM_T, icarus=w % 10 == 0)
         return int(q.output), x, b
 
     res = []
-    for w in range(1, 26):
+    for w in range(1, 251):
         qv, x, b = high_pulse(w)
         res.append(qv)
     s = "".join(map(str, res))
@@ -2089,12 +2083,12 @@ def e3():
     def low_pulse(w):
         b, clk, d, q, qb = dff_bench(1)
         b.start()
-        wave = warm_wave(clk) + [(100, clk.location, 1), (150, d.location, 0),
-                                 (200, clk.location, 0), (200 + w, clk.location, 1), (400, clk.location, 0)]
-        x = experiment(b, wave, warm=WARM_T)
+        wave = warm_wave(clk) + [(2000, clk.location, 1), (3000, d.location, 0),
+                                 (4000, clk.location, 0), (4000 + w, clk.location, 1), (8000, clk.location, 0)]
+        x = experiment(b, wave, warm=WARM_T, icarus=w % 10 == 0)
         return int(q.output)
 
-    lo = "".join(str(low_pulse(w)) for w in range(1, 26))
+    lo = "".join(str(low_pulse(w)) for w in range(1, 251))
     check(lo == "1" * lo.count("1") + "0" * lo.count("0"), f"low pulse: not a single threshold: {lo}")
     w_lo = lo.count("1") + 1
     # the same sweep on the IC form of the DFF (pin gates in the clock path)
@@ -2105,14 +2099,14 @@ def e3():
         b.c.connect(ic.inputs[0], clk.location, 0)
         b.c.connect(ic.inputs[1], d.location, 0)
         b.start()
-        wave = warm_wave(clk) + [(90, d.location, 1), (100, clk.location, 1), (100 + w, clk.location, 0)]
-        experiment(b, wave, warm=WARM_T)
+        wave = warm_wave(clk) + [(1800, d.location, 1), (2000, clk.location, 1), (2000 + w, clk.location, 0)]
+        experiment(b, wave, warm=WARM_T, icarus=w % 10 == 0)
         return int(ic.outputs[0].output)
-    ic = "".join(str(ic_high(w)) for w in range(1, 26))
+    ic = "".join(str(ic_high(w)) for w in range(1, 251))
     check(ic == "0" * ic.count("0") + "1" * ic.count("1"), f"IC high pulse: not a single threshold: {ic}")
     w_ic = ic.count("0") + 1
     return (f"min CLK-high pulse: gate-level DFF={w_hi} ticks (bound >= {bound}); IC form={w_ic} ticks "
-            f"(pin gates add load); min CLK-low pulse={w_lo} ticks; all points cross-checked vs RefSim/Icarus")
+            f"(pin gates add load); min CLK-low pulse={w_lo} ticks; all points cross-checked vs RefSim, every 10th with Icarus")
 
 
 def tff_bench():
@@ -2128,7 +2122,7 @@ def tff_bench():
 
 def tff_passes(p, cycles=12):
     b, clk, q, nq = tff_bench()
-    start = 100
+    start = 2000
     x = experiment(b, warm_wave(clk) + clock_wave(clk.location, start, p, cycles) , icarus=False)
     seq = [value_at(x.trace, q.location, start + k * p + p - 1, None) for k in range(cycles)]
     seq = [int(b.c.gate_verse[q.location].output) if v is None else v for v in seq]
@@ -2138,16 +2132,16 @@ def tff_passes(p, cycles=12):
 
 @case("E4", "Toggle flip-flop Fmax from components: p* = (cq_r + cq_f + 2*d_loop + K_r + K_f) / 2")
 def e4():
-    res = {p: tff_passes(p, cycles=30)[0] for p in range(8, 70)}
+    res = {p: tff_passes(p, cycles=250 if 200 <= p <= 400 else 30)[0] for p in range(80, 700)}
     p_star = max(p for p, ok in res.items() if not ok) + 1
-    check(all(res[p] for p in range(p_star, 70)), "passes must hold for all periods above the threshold")
-    check(not any(res[p] for p in range(8, p_star - 6)), "fails must hold well below the threshold")
+    check(all(res[p] for p in range(p_star, 700)), "passes must hold for all periods above the threshold")
+    check(not any(res[p] for p in range(80, p_star - 60)), "fails must hold well below the threshold")
     # clk->Q in THIS circuit (Q loaded by the loop NOT) at a safe slow clock
-    ok, x, b, q, nq = tff_passes(200, cycles=6)
+    ok, x, b, q, nq = tff_passes(4000, cycles=6)
     dl = node_delays(x.nodes)
-    edge = lambda k: 100 + k * 200
-    q_rise = [t - edge(k) for k in range(2, 6) for t, l, v in x.trace if l == q.location and v == 1 and edge(k) <= t < edge(k) + 100]
-    q_fall = [t - edge(k) for k in range(2, 6) for t, l, v in x.trace if l == q.location and v == 0 and edge(k) <= t < edge(k) + 100]
+    edge = lambda k: 2000 + k * 4000
+    q_rise = [t - edge(k) for k in range(2, 6) for t, l, v in x.trace if l == q.location and v == 1 and edge(k) <= t < edge(k) + 2000]
+    q_fall = [t - edge(k) for k in range(2, 6) for t, l, v in x.trace if l == q.location and v == 0 and edge(k) <= t < edge(k) + 2000]
     cq_r, cq_f = q_rise[0], q_fall[0]
     ch = dff_char()
     d_not = dl[nq.location]
@@ -2158,7 +2152,7 @@ def e4():
     check(p_star == pred, f"measured Fmax period {p_star} vs composed prediction {pred} "
           f"(cq_r={cq_r}, cq_f={cq_f}, d_loop={d_not}, K_r={ch['K_r']}, K_f={ch['K_f']})")
     return (f"T_min={p_star} ticks = ({cq_r}+{cq_f}+2*{d_not}+{ch['K_r']}+{ch['K_f']})/2 = {pred}; "
-            f"passes for every period 29..69 over 30 cycles, fails below (intermittently just under, by lateness drift)")
+            f"passes for every period {p_star}..699 over 30 cycles (250 near the limit), fails below (intermittently just under, by lateness drift)")
 
 
 @case("E5", "Clock-skew race-through: boundary predicted per skew from DFF setup and measured arrival times")
@@ -2177,11 +2171,11 @@ def e5():
         q1, q2 = b.c.gate_verse[q1n], b.c.gate_verse[q2n]
         b.start()
         # two flush pulses (din=0) so both stages hold a defined 0; skew delays stage 2's copy of them
-        flush = warm_wave(clk) + [(90, clk.location, 1), (140, clk.location, 0)]
-        wave = flush + [(250, din.location, 1), (350, clk.location, 1), (450, clk.location, 0)]
-        x = experiment(b, wave, warm=220)
-        t_d2 = [t for t, l, v in x.trace if l == q1.location and t >= 350][0]
-        t_c2 = [t for t, l, v in x.trace if l == c2.location and t >= 350][0] if k else 350
+        flush = warm_wave(clk) + [(2000, clk.location, 1), (3000, clk.location, 0)]
+        wave = flush + [(6000, din.location, 1), (8000, clk.location, 1), (10000, clk.location, 0)]
+        x = experiment(b, wave, warm=5000)
+        t_d2 = [t for t, l, v in x.trace if l == q1.location and t >= 8000][0]
+        t_c2 = [t for t, l, v in x.trace if l == c2.location and t >= 8000][0] if k else 8000
         tau = t_d2 - t_c2
         predicted_race = (tau <= -ch["su_r"])
         actual_race = (int(q1.output) == 1 and int(q2.output) == 1)
@@ -2224,9 +2218,9 @@ def counter_bench(n, kind):
 def counter_ok(n, p, cycles=None):
     cycles = cycles or (1 << n) + 4
     b, clk, qs, ds = counter_bench(n, "sync")
-    start = 100
+    start = 2000
     # settle the flops with a few slow pulses first, then run `cycles` at period p
-    wave = warm_wave(clk) + [(120 + 200 * i, clk.location, 1) for i in range(0)]
+    wave = warm_wave(clk)
     x = experiment(b, wave + clock_wave(clk.location, start, p, cycles), icarus=False)
     states = []
     for k in range(cycles):
@@ -2241,25 +2235,31 @@ def e6():
     ch = dff_char()
     rows, ps = [], []
     for n in (2, 3, 4, 5):
-        res = {p: counter_ok(n, p)[0] for p in range(10, 140)}
-        p_star = max(p for p, ok in res.items() if not ok) + 1
-        check(all(res[p] for p in range(p_star, 140)), f"n={n}: passes must hold above threshold")
+        res = {p: counter_ok(n, p)[0] for p in range(100, 1400, 5)}
+        p_star = max(p for p, ok in res.items() if not ok) + 5
+        check(all(res[p] for p in range(p_star, 1400, 5)), f"n={n}: passes must hold above threshold")
         # dynamic worst data arrival over all cycles of a slow run, per D polarity
-        ok, x, qs, ds, states = counter_ok(n, 400)
+        ok, x, qs, ds, states = counter_ok(n, 4000)
         check(ok, "counter must count correctly at a slow clock")
         need = 0
         for k in range(2, (1 << n) + 4):
-            edge = 100 + k * 400
+            edge = 2000 + k * 4000
             for dgate in ds:
-                last = [(t, v) for t, l, v in x.trace if l == dgate.location and edge <= t < edge + 399]
+                last = [(t, v) for t, l, v in x.trace if l == dgate.location and edge <= t < edge + 3999]
                 if last:
                     t, v = last[-1]
                     need = max(need, (t - edge) + (ch["su_r"] if v == 1 else ch["su_f"]))
-        check(abs(p_star - need) <= 2, f"n={n}: Fmax period {p_star} vs worst arrival+setup {need}")
+        # bit 0 toggles through its own NOT: lateness accumulates around that loop exactly as in E4
+        q0, dl = qs[0].location, node_delays(x.nodes)
+        cq = {v: max((t - 2000) % 4000 for t, l, val in x.trace if l == q0 and val == v and t >= 2000 + 2 * 4000) for v in (0, 1)}
+        loop = -(-(cq[1] + cq[0] + 2 * dl[ds[0].location] + ch["K_r"] + ch["K_f"]) // 2)
+        rows.append(f"arrival+setup={need}, loop={loop}")
+        need = max(need, loop)
+        check(abs(p_star - need) <= 20, f"n={n}: Fmax period {p_star} vs worst arrival+setup {need}")
         rows.append(f"n={n}:T_min={p_star}(pred {need})")
         ps.append(p_star)
     check(all(a <= b_ for a, b_ in zip(ps, ps[1:])) and ps[-1] > ps[0], f"T_min must grow with n: {ps}")
-    return " ".join(rows) + "; prediction = latest D arrival after the edge + polarity setup, from a slow-clock run"
+    return " ".join(rows) + "; prediction = the larger of latest D arrival + setup and the toggle-loop limit, from a slow-clock run"
 
 
 def decode_commits(kind):
@@ -2272,7 +2272,7 @@ def decode_commits(kind):
         q0n, qb0n = build_flat_ic(b, DFF_JSON, [clk, nq0])
         q0, qb0 = b.c.gate_verse[q0n], b.c.gate_verse[qb0n]
         b.connect(nq0, 0, q0)
-        q1n, _ = build_flat_ic(b, DFF_JSON, [qb0, nq1])
+        q1n, _ = build_flat_ic(b, DFF_JSON, [b.gate(BUF, qb0), nq1])   # buffered stage clock: unbuffered, the skew is below the decoder delay
         q1 = b.c.gate_verse[q1n]
         b.connect(nq1, 0, q1)
     else:
@@ -2300,14 +2300,14 @@ def decode_commits(kind):
     return b, clk, q0, q1, y
 
 
-def decoder_run(kind, steps=8, p=300):
+def decoder_run(kind, steps=8, p=6000):
     b, clk, q0, q1, y = decode_commits(kind)
-    wave = warm_wave(clk) + clock_wave(clk.location, 100, p, steps)
+    wave = warm_wave(clk) + clock_wave(clk.location, 2000, p, steps)
     x = experiment(b, wave, icarus=False)
     per = []
     states = []
     for k in range(steps):
-        lo, hi = 100 + k * p, 100 + k * p + p
+        lo, hi = 2000 + k * p, 2000 + k * p + p
         per.append(sum(1 for t, l, v in x.trace if lo <= t < hi and l in {g.location for g in y}))
         states.append(int(value_at(x.trace, q1.location, hi - 1, int(q1.output))) * 2 +
                       int(value_at(x.trace, q0.location, hi - 1, int(q0.output))))
@@ -2397,7 +2397,7 @@ def bad_windows(nodes, windows, A, B, ties):
 def compare_icarus(name, nodes, x, wave, windows, gap, arr):
     """Per vector window, compare engine vs Icarus on every net outside the fan-out cone of a
     same-tick tie. Returns (events_compared, events_total, mismatching_windows)."""
-    ic = icarus_trace(nodes, x.init, wave, tail=gap * len(windows) + 50, base=max(arr) + 200)
+    ic = icarus_trace(nodes, x.init, wave, tail=gap * len(windows) + 500, base=max(arr) + 2000)
     cmp_ev = tot_ev = 0
     bad = []
     for j, (a, e) in enumerate(windows):
@@ -2434,7 +2434,7 @@ def window_of(t, windows):
     return None
 
 
-def run_benchmark(name, nvec, skew, seed, gap_extra=150):
+def run_benchmark(name, nvec, skew, seed, gap_extra=1500):
     b, nodes, outs = load_iscas(name)
     # restore a known start state: all-zero inputs settled
     b.eng.drive([(0, v.location, 0) for v in b.vars])
@@ -2451,7 +2451,7 @@ def f1():
     rows = []
     total_events = tot_cmp = 0
     for name, nvec in ISCAS85:
-        b, nodes, outs, arr, gap, wave, windows, x = run_benchmark(name, nvec, skew=25, seed=zlib.crc32(name.encode()) & 0xffff)
+        b, nodes, outs, arr, gap, wave, windows, x = run_benchmark(name, nvec, skew=250, seed=zlib.crc32(name.encode()) & 0xffff)
         total_events += len(x.trace)
         dup = has_dup_pins(nodes)
         note = ""
@@ -2474,12 +2474,12 @@ def f1():
 def f2():
     if not ICARUS:
         raise Skip("Icarus not installed")
-    # seeds found by scanning 1440 random vectors on c1908/c2670/c3540 (4 differing vectors, 0.28%)
-    repro = [("c1908", 51), ("c2670", 4)]
+    # seed found by scanning 4800 random vectors on c1908/c2670/c3540 (1 differing vector, 0.02%)
+    repro = [("c1908", 174)]
     diff = []
     for name, seed in repro:
-        b, nodes, outs, arr, gap, wave, windows, x = run_benchmark(name, 8, skew=25, seed=seed)
-        ic = icarus_trace(nodes, x.init, wave, tail=gap * 8 + 50, base=max(arr) + 200)
+        b, nodes, outs, arr, gap, wave, windows, x = run_benchmark(name, 8, skew=250, seed=seed)
+        ic = icarus_trace(nodes, x.init, wave, tail=gap * 8 + 500, base=max(arr) + 2000)
         st0 = zero_delay_settle(nodes, x.init)
         atomic = RefSim(nodes, x.init, state=st0, tick_atomic=True)
         t_at = atomic.run(wave)
@@ -2489,7 +2489,7 @@ def f2():
         check(eng_bad, f"{name} seed {seed}: engine unexpectedly matches Icarus (limit no longer present)")
         diff.append(f"{name} seed {seed}: vector(s) {eng_bad}")
     return ("engine differs from Icarus on " + "; ".join(diff) + "; evaluating each gate once per tick reproduces "
-            "Icarus exactly on both, so the difference is the same-tick tie-break policy")
+            "Icarus exactly, so the difference is the same-tick tie-break policy")
 
 
 @case("F3", "Per-net invariants on ISCAS-85: commit parity == functional change; settle time <= per-net STA arrival")
@@ -2643,19 +2643,19 @@ def f4():
         flush = 10
         phys = physical_vectors(rng, n_in, clk_idx, nvec, flush)
         ref = zero_delay_reference(name, phys)[flush:]
-        Hs = [10, 15, 20, 30, 40, 60, 80, 120, 160, 240, 400]
+        Hs = [100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 4000]
         bad = {}
         for H in Hs:
             got = sequential_run(name, H, phys, flush)
             bad[H] = sum(1 for a, b_ in zip(got, ref) if a != b_)
-        check(bad[400] == 0, f"{name}: half-period 400 differs from the zero-delay reference: {bad}")
-        check(bad[10] > 0, f"{name}: a 10-tick half-period must violate timing, got {bad}")
+        check(bad[4000] == 0, f"{name}: half-period 4000 differs from the zero-delay reference: {bad}")
+        check(bad[100] > 0, f"{name}: a 100-tick half-period must violate timing, got {bad}")
         h_star = min(H for H in Hs if all(bad[h] == 0 for h in Hs if h >= H))
         below = [h for h in Hs if h < h_star]
         for H in [h_star] + below[-1:]:
             sequential_run(name, H, phys, flush, check_ref=True)    # engine == reference simulator exactly
         rows.append(f"{name}: {len(state_pins(r.circuit))} state/output pins, H*={h_star} "
-                    f"(mismatching steps at H=" + ",".join(f"{h}:{bad[h]}" for h in Hs if h <= 80) + ")")
+                    f"(mismatching steps at H=" + ",".join(f"{h}:{bad[h]}" for h in Hs if h <= 800) + ")")
     return "; ".join(rows)
 
 
@@ -2673,7 +2673,7 @@ def random_trials(n=120):
     for seed in range(n):
         rng = random.Random(1000 + seed)
         b = rand_dag(rng, 6, rng.choice([20, 40, 60]), allow_dup=False)
-        wave = rand_wave(rng, b, nvec=4, skew=6, gap=90)
+        wave = rand_wave(rng, b, nvec=4, skew=60, gap=900)
         nodes = b.netlist()
         init = {v.location: int(v.output) for v in b.vars}
         state = [int(g.output) for g in b.c.gate_verse]
@@ -2733,7 +2733,7 @@ def g3():
     for seed in (3, 17, 58):
         rng = random.Random(1000 + seed)
         b = rand_dag(rng, 6, rng.choice([20, 40, 60]), allow_dup=False)
-        wave = rand_wave(rng, b, nvec=4, skew=6, gap=90)
+        wave = rand_wave(rng, b, nvec=4, skew=60, gap=900)
         t0 = b.eng.now()
         tr = [(t - t0, l, v) for t, l, v in b.eng.drive(wave)]
         check(canon(tr) == canon(rows[seed]["trace"]), f"seed {seed}: second build gave a different trace")
@@ -2842,12 +2842,12 @@ def h2():
     c = b.c
     t0 = c.Global_Clock
     c.toggle_timed(v.location, 1, delay=10)
-    c.toggle_timed(v.location, 0, delay=30)    # a 20-tick pulse, scheduled up front
+    c.toggle_timed(v.location, 0, delay=210)    # a 200-tick pulse, scheduled up front
     tr = b.eng.run()
     check([e for e in tr if e[1] == g.location] == [],
           "expected the pre-scheduled pulse to be lost (value is written at call time)")
     # the same pulse applied as a waveform is propagated
-    tr2 = b.eng.drive([(10, v.location, 1), (30, v.location, 0)])
+    tr2 = b.eng.drive([(10, v.location, 1), (210, v.location, 0)])
     check(len([e for e in tr2 if e[1] == g.location]) == 2)
     return "queued values are superseded by the latest (transient states are not evaluated), so no pulse; applying the two edges as separate waves delivers it"
 
@@ -2876,11 +2876,11 @@ def h3():
     check(results[True] != results[False], f"outcome should depend on allocation order: {results}")
     osc = None
     if ICARUS:
-        ic = icarus_trace(nodes, init, [(100, r.location, 0), (100, s_.location, 0)], tail=200, base=100)
-        osc = len([e for e in ic if e[1] in (loc_nq, loc_nqb) and e[0] >= 100])
+        ic = icarus_trace(nodes, init, [(1000, r.location, 0), (1000, s_.location, 0)], tail=2000, base=1000)
+        osc = len([e for e in ic if e[1] in (loc_nq, loc_nqb) and e[0] >= 1000])
         check(osc >= 10, f"Icarus was expected to oscillate, saw {osc} output edges")
     return (f"engine: Q first -> (Q,Q')={results[True][:2]}, Q' first -> {results[False][:2]} (settles in {results[True][2]} events); "
-            f"Icarus symmetric release: {osc} output edges in 200 ticks (no metastability model, order picks the winner)")
+            f"Icarus symmetric release: {osc} output edges in 2000 ticks (no metastability model, order picks the winner)")
 
 
 @case("H4", "32-bit simulated time wraps: commit times go backwards across 2^32 ticks", kind="limit")
@@ -3165,7 +3165,7 @@ def load89(name):
                                    dff_file=os.path.join(ROOT, "tests", "src", "DFF_gate.json"))
 
 
-def bench89(name, nvec, repeat, gap=800, flush=10, warm=300):
+def bench89(name, nvec, repeat, gap=8000, flush=10, warm=300):
     t0 = time.perf_counter()
     r = load89(name)
     if getattr(r, "const_1_node", None) is not None or getattr(r, "const_0_node", None) is not None:

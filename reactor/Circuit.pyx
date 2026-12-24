@@ -49,12 +49,14 @@ cdef class Circuit:
         cdef unsigned int fi_delay[13]
         cdef unsigned int fo_delay[13]
         
-        # Physical CMOS-relative timing delays (based on Logical Effort and standard cell library metrics):
+        # Gate delays in picoseconds (1 tick = 1 ps): delay = g + fi * inputs + fo * fan-out.
+        # Fitted to the GSCLib 3.0 tables (180 nm, typical): mean of rise and fall, 8.2 fF per reader, 59 ps input slope, fan-out 1 to 8.
+        # Not in the library, so assumed: AND above 2 inputs (NAND's slope), XOR above 2 inputs, XNOR (same as XOR), IC pins (12 ps per reader).
         # Index:      0(AND), 1(NAND), 2(OR), 3(NOR), 4(XOR), 5(XNOR), 6(BUF), 7(NOT), 8(PIN_IN), 9(VAR), 10(PIN_OUT), 11(IC), 12(MACRO)
         # A macro gate runs its core at the time its input changed (delay 0); the outputs it writes carry their own delay.
-        g_delay[:] =  [3,     2,       3,     2,      4,      4,       2,      1,      0,         0,      0,           0,      0]
-        fi_delay[:] = [1,     1,       2,     2,      2,      2,       0,      0,      0,         0,      0,           0,      0]
-        fo_delay[:] = [1,     1,       1,     1,      2,      2,       1,      1,      1,         0,      1,           0,      0]
+        g_delay[:] =  [45,    23,      25,    0,      1,      1,       52,     21,     0,         0,      0,           0,      0]
+        fi_delay[:] = [4,     4,       16,    19,     30,     30,      0,      0,      0,         0,      0,           0,      0]
+        fo_delay[:] = [12,    12,      12,    12,     14,     14,      6,      12,     12,        0,      12,          0,      0]
         
         for i in range(TOTAL):
             self.Global_delay[i] = g_delay[i]
