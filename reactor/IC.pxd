@@ -26,8 +26,6 @@ cdef class IC:
     cpdef list partial_data(self)
     cpdef void clone(self, unordered_map[int,int]& pseudo)
     cpdef void implement(self, unordered_map[int,int]& pseudo)
-    cpdef void hide(self)
-    cpdef void reveal(self)
     cpdef void reset(self)
     cpdef void load_to_cluster(self, list cluster)
     cpdef void showinputpins(self)

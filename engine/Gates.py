@@ -32,21 +32,6 @@ def pop(hitlist: list[Profile], target: Gate, pin_index: int):
             return
     
 
-def hide_profile(profile: Profile):
-    """Disconnect a profile's target from its source."""
-    target: Gate = profile.target
-    target.book[profile.output] -= 1
-    target.sources[profile.index] = None
-    profile.output = UNKNOWN
-
-
-def reveal_profile(profile: Profile, source: Gate):
-    """Reconnect a profile's target to its source."""
-    target: Gate = profile.target
-    target.book[UNKNOWN] += 1
-    target.sources[profile.index] = source
-
-
 class Gate:
     __slots__ = [
         'sources', 'hitlist', 'inputlimit', 'book',
@@ -150,6 +135,18 @@ class Gate:
         self.sources[index] = None
         self.output=UNKNOWN
 
+    def soft_disconnect(self, index: int):
+        """Remove the wire at pin index and nothing else: the output stays as it is."""
+        output = self.output
+        self.disconnect(index)
+        self.output = output
+
+    def soft_connect(self, source: Gate, index: int):
+        """Add the wire source -> self at pin index and nothing else. It counts as unknown until the source propagates."""
+        source.hitlist.append(Profile(self, index, UNKNOWN))
+        self.sources[index] = source
+        self.book[UNKNOWN] += 1
+
     def reset(self):
         """Reset to UNKNOWN state."""
         if self.id<BUFFER_ID:
@@ -160,30 +157,6 @@ class Gate:
         for profile in self.hitlist:
             profile.output = UNKNOWN
         self.target_time = -1.0
-
-    def hide(self):
-        """Soft-disconnect from all targets and sources."""
-        for profile in self.hitlist:
-            hide_profile(profile)
-        if self.id!=VARIABLE_ID:
-            for i, source in enumerate(self.sources):
-                if source is not None:
-                    pop(source.hitlist, self, i)
-        self.output = UNKNOWN
-        if self.id<BUFFER_ID:
-            self.book[:]=[0,0,0]
-
-    def reveal(self):
-        """Reconnect to sources and targets."""
-        if self.id!=VARIABLE_ID:
-            for i, source in enumerate(self.sources):
-                if source is not None:
-                    source.hitlist.append(Profile(self, i, source.output))
-                    self.book[source.output] += 1
-
-        for profile in self.hitlist:
-            reveal_profile(profile, self)
-        self.process()
 
     def setlimits(self, size: int) -> bool:
         if size < 2 or self.id>=BUFFER_ID:
@@ -203,6 +176,34 @@ class Gate:
             self.process()
             return True
         return False
+
+    def retype(self, new_id: int) -> bool:
+        """Change this gate's type; returns False if the current wiring doesn't fit. The caller updates objlist and propagates."""
+        if new_id == self.id or not 0 <= new_id < IC_ID or not 0 <= self.id < IC_ID:
+            return False
+        pins = [(i, source) for i, source in enumerate(self.sources) if source is not None]
+        if len(pins) > (0 if new_id == VARIABLE_ID else 1 if new_id >= BUFFER_ID else len(pins)):
+            return False
+        if new_id >= BUFFER_ID:
+            slots = 1
+        else:
+            slots = len(self.sources) if self.id < BUFFER_ID else 2
+        self.sources = [None] * slots
+        self.inputlimit = slots
+        self.book = [0, 0, 0]
+        self.scheduled = False
+        self.id = new_id
+        for pin, source in pins:
+            new_pin = pin if pin < slots else 0
+            self.sources[new_pin] = source
+            for profile in source.hitlist:
+                if profile.target is self and profile.index == pin:
+                    profile.index = new_pin
+                    profile.output = source.output
+                    self.book[source.output] += 1
+                    break
+        self.process()
+        return True
 
     def getoutput(self) -> str:
         if self.output == UNKNOWN:

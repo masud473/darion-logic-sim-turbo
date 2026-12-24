@@ -70,8 +70,6 @@ cdef enum GateFlags:
     FLAG_MARK      = 1 << 2
     FLAG_UPDATE    = 1 << 3
 
-cdef void hide(Profile& profile, CPP_Gate* gate_infolist, list gate_verse)
-cdef void reveal(Profile& profile, Gate source, list gate_verse)
 cdef void pop(vector[Profile]& hitlist, CPP_Gate* gate_infolist, CPP_Gate* target, int pin_index)
 
 cdef class Gate:
@@ -92,9 +90,9 @@ cdef class Gate:
     cpdef void deregister(self)
     cdef void connect(self, int source, int index)
     cdef void disconnect(self, int index)
+    cdef void soft_disconnect(self, int index)
+    cdef void soft_connect(self, Gate source, int index)
     cdef void reset(self)
-    cdef void hide(self)
-    cdef void reveal(self)
     cpdef bint setlimits(self, int size)
     cpdef str getoutput(self)
     cpdef list full_data(self)

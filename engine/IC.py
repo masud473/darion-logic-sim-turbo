@@ -1,6 +1,6 @@
 
 from __future__ import annotations
-from Gates import Gate, Profile, pop, hide_profile, reveal_profile
+from Gates import Gate
 from Const import IC_ID, IC_INPUT_PIN_ID, IC_OUTPUT_PIN_ID, CUSTOM_NAME, ID, LOCATION, COMPONENTS, MAP, INPUTLIMIT, SOURCES, VALUE, TAG, DESCRIPTION, PIN_ORIENTATIONS
 
 class IC:
@@ -127,29 +127,6 @@ class IC:
         for i in self.inputs + self.outputs + self.internal:
             cluster.append(i)
             i.mark = True
-
-    def hide(self):
-        """Disconnect output pins from targets, input pins from sources."""
-        for pin_out in self.outputs:
-            for profile in pin_out.hitlist:
-                hide_profile(profile)
-
-        for pin_in in self.inputs:
-            for index, source in enumerate(pin_in.sources):
-                if source is not None:
-                    pop(source.hitlist, pin_in, index)
-
-    def reveal(self):
-        """Reconnect input/output pins."""
-        for pin_in in self.inputs:
-            source = pin_in.sources[0]
-            if source is not None:
-                source.hitlist.append(Profile(pin_in, 0, source.output))
-            pin_in.process()
-
-        for pin_out in self.outputs:
-            for profile in pin_out.hitlist:
-                reveal_profile(profile, pin_out)
 
     def reset(self):
         for i in self.inputs + self.internal + self.outputs:

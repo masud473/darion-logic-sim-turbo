@@ -11,6 +11,37 @@ if TYPE_CHECKING:
 # Note to self: redo() is called when a QUndoCommand is constructed
 
 
+# hide()/reveal() do all the work inside the circuit. These two only update the canvas to match,
+# so call them AFTER hide()/reveal().
+def disappear(scene: "CircuitScene", comps: list[CompItem], wires: list[WireItem]):
+    for comp in comps:
+        scene.removeItem(comp)
+        scene.comps.remove(comp)
+        scene.unregister_comp(comp)
+    for wire in wires:
+        scene.removeItem(wire)
+        scene.wires.remove(wire)
+        wire.source.setWire(None)
+        for pin in wire.supplies:
+            pin.setWire(None)
+            pin.parentComp.poll_update()    # A gate that stays lost an input
+
+def appear(scene: "CircuitScene", comps: list[CompItem], wires: list[WireItem]):
+    for comp in comps:
+        scene.addItem(comp)
+        scene.comps.append(comp)
+        scene.register_comp(comp)
+        comp.poll_update()
+    for wire in wires:
+        scene.addItem(wire)
+        scene.wires.append(wire)
+        wire.source.setWire(wire)
+        for pin in wire.supplies:
+            pin.setWire(wire)
+            pin.parentComp.poll_update()
+        wire.updateShape()
+
+
 class AddCompCommand(QUndoCommand):
     """Command to add a new component"""
     def __init__(self, scene: "CircuitScene", pos: QPointF, comp_id: int):
@@ -25,128 +56,32 @@ class AddCompCommand(QUndoCommand):
             # Create the CompItem and store it in memory
             self.comp = self.scene.addComp(self.x, self.y, self.comp_id)
         else:
-            self.scene.addItem(self.comp)
-            self.scene.comps.append(self.comp)
-            self.scene.register_comp(self.comp)
-            if self.comp._unit:
-                logic.reveal([self.comp._unit])
+            logic.reveal([self.comp._unit], self.cut)
+            appear(self.scene, [self.comp], [])
 
     def undo(self):
-        if self.comp is None:
-            return    # This is for pyright
-        if self.comp not in self.scene.comps:
-            return    # Stale undo entry (e.g. after clearCanvas)
-        
-        self.scene.removeItem(self.comp)
-        self.scene.comps.remove(self.comp)
-        self.scene.unregister_comp(self.comp)
-        if self.comp._unit:
-            logic.hide([self.comp._unit])
+        self.cut = logic.hide([self.comp._unit])
+        disappear(self.scene, [self.comp], [])
 
 
 class DeleteCommand(QUndoCommand):
-    def __init__(self, scene, items_to_delete, explicit_wires=None):
+    def __init__(self, scene: "CircuitScene", comps: list[CompItem], wires: list[WireItem]):
         super().__init__()
         self.scene = scene
-        self.items_to_delete = items_to_delete
-        
-        self.wires_to_delete = self._get_attached_wires()
-        if explicit_wires:
-            for w in explicit_wires:
-                if w not in self.wires_to_delete:
-                    self.wires_to_delete.append(w)
+        self.comps = comps
+        self.units = [comp._unit for comp in comps]
 
-    def _get_attached_wires(self):
-        wires = set()
-        for comp in self.items_to_delete:
-            for pinlist in comp._pinslist.values():
-                for pin in pinlist:
-                    if pin.hasWire():
-                        wires.add(pin.getWire())
-        return list(wires)
+        # The selected wires, and every wire attached to a deleted component
+        attached = [pin.getWire() for comp in comps for pins in comp._pinslist.values() for pin in pins if pin.hasWire()]
+        self.wires = list(dict.fromkeys(attached + wires))
 
     def redo(self):
-        # 1. MARK DELETED GATES
-        for comp in self.items_to_delete:
-            if comp._unit:
-                logic.delobj(comp._unit)
-
-        # 2. DISAPPEAR COMPONENTS
-        for comp in self.items_to_delete:
-            if comp not in self.scene.comps:
-                continue    # Already removed (stale entry)
-            self.scene.removeItem(comp)
-            self.scene.comps.remove(comp)
-
-        # 3. DISAPPEAR WIRES & HANDLE BOUNDARY LOGIC
-        for wire in self.wires_to_delete:
-            # Guard: only remove from scene lists if still tracked there.
-            # The logical-disconnect below must still run even for stale wires.
-            if wire in self.scene.wires:
-                self.scene.removeItem(wire)
-                self.scene.wires.remove(wire)
-            elif wire.scene() is self.scene:
-                # Wire is in the QGraphicsScene but not scene.wires — remove it anyway
-                self.scene.removeItem(wire)
-            
-            if wire.source and wire.source.logical:
-                source_unit = wire.source.logical
-                
-                for supply in wire.supplies:
-                    if supply.logical:
-                        target_unit, target_idx = supply.logical
-                        
-                        logic.disconnect(target_unit, target_idx)
-                        supply.setWire(None)
-                        comp = self.scene.comp_registry[target_unit.location]
-                        if comp: comp.poll_update()
-                            
-                wire.source.setWire(None)
-
+        self.cut = logic.hide(self.units, [pin.logical for wire in self.wires for pin in wire.supplies])
+        disappear(self.scene, self.comps, self.wires)
 
     def undo(self):
-        # 1. UNMARK DELETED GATES FIRST
-        for comp in self.items_to_delete:
-            if comp._unit:
-                gate = comp._unit
-                c0, c1 = gate.code
-                # Guard: objlist may have been trimmed (e.g. after clearCanvas)
-                if c1 < len(logic.objlist[c0]):
-                    logic.renewobj(gate)
-
-        # 2. REAPPEAR COMPONENTS
-        for comp in self.items_to_delete:
-            self.scene.addItem(comp)
-            self.scene.comps.append(comp)
-            self.scene.register_comp(comp)
-            
-        # 3. REAPPEAR WIRES & RECONNECT BOUNDARY LOGIC
-        for wire in self.wires_to_delete:
-            self.scene.addItem(wire)
-            self.scene.wires.append(wire)
-            
-            if wire.source and wire.source.logical:
-                source_unit = wire.source.logical
-                
-                # wire inherits the freshest possible state.
-                comp = self.scene.comp_registry[source_unit.location]
-                if comp: comp.poll_update()
-                
-                for supply in wire.supplies:
-                    if supply.logical:
-                        target_unit, target_idx = supply.logical
-                        
-                        if supply.getWire() is None: 
-                            logic.connect(target_unit, source_unit, target_idx)
-                            supply.setWire(wire)
-                            
-                            # THE FIX: Force the target to update its UI wires instantly
-                            comp = self.scene.comp_registry[target_unit.location]
-                            if comp: comp.poll_update()
-                                
-                wire.source.setWire(wire)
-                
-            wire.updateShape()
+        logic.reveal(self.units, self.cut)
+        appear(self.scene, self.comps, self.wires)
 
 #TODO: clean-up
 class ConnectCommand(QUndoCommand):
@@ -223,94 +158,24 @@ class ConnectCommand(QUndoCommand):
                 # ^ This automatically calls unit.setlimits(self.old_limit)
 
 
-#TODO: clean-up
 class PasteCommand(QUndoCommand):
     def __init__(self, scene: "CircuitScene", data):
         super().__init__()
         self.scene = scene
         self.data = data
-        self.comps = []
-        self.wires = []
-        self.first_time = True
+        self.comps = None
 
     def redo(self):
-        if self.first_time:
-            self.first_time = False
+        if self.comps is None:
             self.comps, self.wires = self.scene.deserialize(self.data, addToSelected=True)
-            return
-
-        # 1. UNMARK DELETED GATES FIRST
-        for comp in self.comps:
-            if comp._unit:
-                logic.renewobj(comp._unit)
-
-        # 2. REAPPEAR COMPONENTS
-        for comp in self.comps:
-            self.scene.addItem(comp)
-            self.scene.comps.append(comp)
-            self.scene.register_comp(comp)     # write current gate.location -> comp
-
-        # 3. REAPPEAR AND RECONNECT WIRES
-        for wire in self.wires:
-            self.scene.addItem(wire)
-            self.scene.wires.append(wire)
-
-            if wire.source and wire.source.logical:
-                source_unit = wire.source.logical
-
-                # wire inherits the freshest possible state.
-                comp = self.scene.comp_registry[source_unit.location]
-                if comp: comp.poll_update()
-
-                for supply in wire.supplies:
-                    if supply.logical:
-                        target_unit, target_idx = supply.logical
-
-                        if supply.getWire() is None: 
-                            logic.connect(target_unit, source_unit, target_idx)
-                            supply.setWire(wire)
-
-                            # THE FIX: Force the target to update its UI wires instantly
-                            comp = self.scene.comp_registry[target_unit.location]
-                            if comp: comp.poll_update()
-
-                wire.source.setWire(wire)
-                
-            wire.updateShape()
+            self.units = [comp._unit for comp in self.comps]
+        else:
+            logic.reveal(self.units, self.cut)
+            appear(self.scene, self.comps, self.wires)
 
     def undo(self):
-        # 1. MARK DELETED GATES
-        for comp in self.comps:
-            if comp._unit:
-                logic.delobj(comp._unit)
-
-        # 2. DISAPPEAR COMPONENTS
-        for comp in self.comps:
-            self.scene.removeItem(comp)
-            self.scene.comps.remove(comp)
-            self.scene.unregister_comp(comp)
-
-        # 3. DISAPPEAR AND DISCONNECT WIRES
-        for wire in self.wires:
-            self.scene.removeItem(wire)
-            if wire in self.scene.wires:
-                self.scene.wires.remove(wire)
-
-            if wire.source and wire.source.logical:
-                source_unit = wire.source.logical
-
-                for supply in wire.supplies:
-                    if supply.logical:
-                        target_unit, target_idx = supply.logical
-
-                        logic.disconnect(target_unit, target_idx)
-                        supply.setWire(None)
-
-                        # THE FIX: Force the alive target to update its UI wires instantly
-                        comp = self.scene.comp_registry[target_unit.location]
-                        if comp: comp.poll_update()
-
-                wire.source.setWire(None)
+        self.cut = logic.hide(self.units)
+        disappear(self.scene, self.comps, self.wires)
 
 
 class MoveCommand(QUndoCommand):

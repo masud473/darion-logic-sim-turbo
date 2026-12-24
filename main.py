@@ -188,8 +188,8 @@ class AppWindow(QMainWindow):
         Actions.add(view, "delete", "Delete", scene.removeFromSelection)\
             .setShortcuts([QKS("Del"), QKS("Backspace"), QKS("X")])
 
-        Actions.add(view, "undo", "Undo", scene.undo_stack.undo, SK.Undo)   # Ctrl+Z
-        Actions.add(view, "redo", "Redo", scene.undo_stack.redo) \
+        Actions.add(view, "undo", "Undo", scene.undo, SK.Undo)   # Ctrl+Z
+        Actions.add(view, "redo", "Redo", scene.redo) \
             .setShortcuts([QKS("Ctrl+Shift+Z"), QKS("Ctrl+Y")])
         
         Actions.add(self, "truth_table", "Truth Table", self.show_truth_table, QKS("Ctrl+T"))

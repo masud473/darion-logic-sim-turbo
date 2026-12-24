@@ -1,17 +1,18 @@
+from typing import Any
 from Gates import Gate
 from Circuit import Circuit
 
 class Command:
-    def execute():pass
-    def undo():pass
-    def redo():pass
+    def execute(self) -> Any: pass
+    def undo(self) -> Any: pass
+    def redo(self) -> Any: pass
 
 class Add(Command):
     __slots__ = ['circuit', 'choice', 'gate']
     def __init__(self, circuit:Circuit, choice:int):
         self.circuit = circuit
         self.choice=choice
-        self.gate = None
+        self.gate: Any = None
     def execute(self):
         self.gate=self.circuit.getcomponent(self.choice)
         return self.gate is not None
@@ -24,7 +25,7 @@ class AddUI(Command):
     def __init__(self, circuit:Circuit, choice:int,update):
         self.circuit = circuit
         self.choice=choice
-        self.gate = None
+        self.gate: Any = None
         self.update=update
     def execute(self):
         self.gate=self.circuit.getcomponent(self.choice)
@@ -45,7 +46,7 @@ class AddIC(Command):
     def __init__(self,circuit:Circuit, location:str):
         self.circuit = circuit
         self.location = location
-        self.ic = None
+        self.ic: Any = None
     def execute(self):
         self.ic = self.circuit.getIC(self.location)
         return self.ic is not None
@@ -60,7 +61,7 @@ class Add_IC_UI(Command):
     def __init__(self,circuit:Circuit, location:str,input_update,output_update):
         self.circuit = circuit
         self.location = location
-        self.ic = None
+        self.ic: Any = None
         self.input_update=input_update
         self.output_update=output_update
     def execute(self):
@@ -86,17 +87,18 @@ class Add_IC_UI(Command):
             self.ic.outputs[i].listener.append(self.output_update[i])
             
 class Delete(Command):
-    __slots__ = ['circuit', 'gatelist']
+    __slots__ = ['circuit', 'gatelist', 'cut']
     def __init__(self,circuit:Circuit, gatelist:list[Gate]):
         self.circuit = circuit
         self.gatelist = gatelist
+        self.cut = []   # the wires hide() cut: (target, source, input index)
     def execute(self):
         if self.gatelist is None:
             return False
-        self.circuit.hide(self.gatelist)
+        self.cut = self.circuit.hide(self.gatelist)
         return True
     def undo(self):
-        self.circuit.reveal(self.gatelist)
+        self.circuit.reveal(self.gatelist, self.cut)
     def redo(self):
         self.execute()
     

@@ -190,13 +190,21 @@ cdef class Circuit:
         cdef CPP_Gate* info = &self.gate_infolist[target.location]
         cdef int prev = info.output
         cdef CPP_Gate* src_info=&self.gate_infolist[source]
+        cdef int src_prev = src_info.output
+        cdef Py_ssize_t changed = 0
         if not src_info.flags & FLAG_UPDATE:
             self.visual_queue.push_back(source)
             src_info.flags |= FLAG_UPDATE
         target.connect(source, index)
+        if src_info.output != src_prev:
+            # connect() recomputes a source whose output was unknown; its other targets have not seen that change yet
+            self.queue[0][changed] = src_info
+            changed += 1
         if prev != info.output:
-            self.queue[0][0] = info
-            self.propagate(1)
+            self.queue[0][changed] = info
+            changed += 1
+        if changed:
+            self.propagate(changed)
 
     cpdef void toggle(self, int target, int value):
         '''Toggle a variable's value and output, then propagate'''
@@ -309,62 +317,91 @@ cdef class Circuit:
             self.queue[0][0] = info
             self.propagate(1)
 
-    cpdef void hide(self, list gatelist):
-        '''Hide a list of gates'''
-        cdef Gate pin
-        cdef IC ic
-        cdef Py_ssize_t end_point = 0
-        for gate in gatelist:
-            if gate.id == IC_ID:
-                ic = <IC>gate
-                ic.hide()
-            else:
-                pin = <Gate>gate
-                pin.hide()
-            '''make the gates invisible/ready for removal'''
+    cpdef list hide(self, list gatelist, list wires=[]):
+        '''Delete components, and loose wires given as (target, input index). Only the wires between a deleted gate and
+        one that stays are cut. Returns them as (target, source, input index): keep the list, reveal() needs it.'''
+        cdef Gate pin, source
+        cdef CPP_Gate* gate_infolist = self.gate_infolist.data()
+        cdef vector[Profile]* targets
+        cdef list cut = []   # (target, source, input index)
+        cdef list inputs, outputs
+        cdef int index, loc
+        cdef int k
+        for gate in gatelist:   # mark first: a deleted gate has a negative type
             self.delobj(gate)
-
         for gate in gatelist:
-            '''Turn off the outputs of the gates/ propagates unknown values'''
-            if gate.id == IC_ID:
-                ic = <IC>gate
-                for pin in ic.outputs:
-                    self.queue[0][end_point] = &self.gate_infolist[pin.location]
-                    end_point += 1
-            else:
-                self.queue[0][end_point] = &self.gate_infolist[(<Gate>gate).location]
-                end_point += 1
-        if end_point > 0:
-            self.propagate(end_point)
+            if gate.id == IC_ID:   # an IC is wired through its pins
+                inputs, outputs = gate.inputs, gate.outputs
+            else:                  # a gate is its own input and output
+                inputs, outputs = [gate], [gate]
+            # wires coming in from a gate that stays
+            for pin in inputs:
+                for index, loc in enumerate(pin._sources):
+                    if loc != -1 and gate_infolist[loc].type >= 0:
+                        cut.append((pin, self.gate_verse[loc], index))
+            # wires going out to a gate that stays
+            for pin in outputs:
+                targets = &pin.info.hitlist
+                for k in range(<int>targets.size()):
+                    if targets[0][k].target.type >= 0:
+                        loc = targets[0][k].target - gate_infolist
+                        cut.append((self.gate_verse[loc], pin, targets[0][k].index))
+        for pin, index in wires:
+            loc = pin._sources[index] if pin.id >= 0 and pin.id != VARIABLE_ID else -1
+            if loc != -1 and gate_infolist[loc].type >= 0:   # else it is cut already, or in the list
+                cut.append((pin, self.gate_verse[loc], index))
+        for pin, _, index in cut:
+            pin.soft_disconnect(index)
+        # targets that are not part of the cluster lost an input: they become unknown
+        lost = dict.fromkeys([wire[0] for wire in cut if wire[0].id >= 0 and wire[0].output != UNKNOWN])
+        for pin in lost:
+            pin.info.output = UNKNOWN
+        self._propagate_all(lost)
+        return cut
 
-    cpdef void reveal(self, list gatelist):
-        '''Reveal a list of gates'''
-        cdef Gate pin
-        cdef IC ic
+    cdef void _propagate_all(self, dict gates):
+        '''Propagate these gates together, in one wave'''
+        cdef Gate gate
         cdef Py_ssize_t end_point = 0
-        for gate in reversed(gatelist):
-            '''Renew the gates first. reverse order is cruical for proper retrieval'''
-            self.renewobj(gate)
-            if gate.id == IC_ID:
-                ic = <IC>gate
-                ic.reveal()
-            else:
-                pin = <Gate>gate
-                pin.reveal()
-
-        for gate in reversed(gatelist):
-            if gate.id == IC_ID:
-                ic = <IC>gate
-                for pin in ic.outputs:
-                    if self.gate_infolist[pin.location].output != UNKNOWN:
-                        self.queue[0][end_point] = &self.gate_infolist[pin.location]
-                        end_point += 1
-            else:
-                if self.gate_infolist[(<Gate>gate).location].output != UNKNOWN:
-                    self.queue[0][end_point] = (<Gate>gate).info
-                    end_point += 1
+        if len(gates) > <Py_ssize_t>self.queue[0].size():
+            self.queue[0].resize(len(gates) * 2)
+            self.queue[1].resize(len(gates) * 2)
+        for gate in gates:
+            self.queue[0][end_point] = gate.info
+            end_point += 1
         if end_point > 0:
             self.propagate(end_point)
+
+    cdef bint _in_circuit(self, Gate gate):
+        '''False for a gate from before clearcircuit()'''
+        return 0 <= gate.location < len(self.gate_verse) and self.gate_verse[gate.location] is gate
+
+    cpdef void reveal(self, list gatelist, list cut):
+        '''Undo hide(), given the same gates and the list it returned: bring the gates back, reconnect the cut wires, then let their sources
+        propagate together, in one wave. A latch that stayed may settle to another value than before.'''
+        cdef Gate pin, source
+        cdef int index, old
+        for gate in reversed(gatelist):
+            self.renewobj(gate)
+            if MODE == DESIGN:   # the mode may have changed while it was deleted
+                if gate.id == IC_ID:
+                    (<IC>gate).reset()
+                else:
+                    (<Gate>gate).reset()
+        cut = [wire for wire in cut if self._in_circuit(wire[0]) and self._in_circuit(wire[1])]
+        for gate in gatelist:
+            if gate.id == VARIABLE_ID:
+                (<Gate>gate).process()
+        for pin, source, index in cut:
+            pin.soft_connect(source, index)
+        self._propagate_all(dict.fromkeys([wire[1] for wire in cut if wire[1].output != UNKNOWN]))
+        # a deleted gate kept its output, but its source may be unknown now
+        for pin, _, _ in cut:
+            old = pin.info.output
+            pin.process()
+            if pin.info.output != old:
+                self.queue[0][0] = pin.info
+                self.propagate(1)
 
     # Result
     cpdef void output(self, Gate gate):
@@ -976,7 +1013,6 @@ cdef class Circuit:
         cdef object obj
         cdef Gate gate
         cdef IC ic
-        cdef CPP_Gate* gate_infolist=self.gate_infolist.data()
         cdef list info
         cdef list ic_list=[]
         '''first pass: load all the gates to pseudo and set up the ic_list'''
@@ -990,7 +1026,8 @@ cdef class Circuit:
             else:
                 gate = <Gate>self.getcomponent(info[ID])
                 if gate.id == VARIABLE_ID:
-                    gate_infolist[gate.location].output = UNKNOWN
+                    # index the vector fresh: getcomponent() may have reallocated it (a pointer taken before the loop dangles)
+                    self.gate_infolist[gate.location].output = UNKNOWN
                     varlist.append(gate.location)
                 pseudo[info[LOCATION]] = gate.location
         '''second pass: connect all the gates'''
@@ -1009,7 +1046,7 @@ cdef class Circuit:
         cdef list circuit
         with open(location, 'rb') as file:
             circuit = orjson.loads(file.read())
-        if len(circuit) == DESCRIPTION and isinstance(circuit[DESCRIPTION],str):
+        if circuit and not isinstance(circuit[0], list):   # an IC file starts with its name, a circuit file with a gate
             return
         self.generate(circuit)
 

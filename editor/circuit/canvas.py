@@ -85,19 +85,10 @@ class CircuitScene(QGraphicsScene):
         """
         if not hasattr(logic,'gate_verse'):return
         logic.optimize()
-        new_list=[None for _ in range(len(self.comp_registry))] 
+        # The gates have moved, so build the registry again
+        self.comp_registry = []
         for comp in self.comps:
-            if comp is not None:
-                if comp._unit.id == Const.IC_ID:
-                # For ICs, each boundary pin's location maps to the IC's Pin widget
-                    for i, logic_pin in enumerate(comp._unit.inputs):
-                        new_list[logic_pin.location] = comp.input_pins[i]
-                    
-                    for i, logic_pin in enumerate(comp._unit.outputs):
-                        new_list[logic_pin.location] = comp.output_pins[i]
-                else:
-                    new_list[comp._unit.location]=comp
-        self.comp_registry=new_list
+            self.register_comp(comp)
 
     # ── Async UI consumer ─────────────────────────────────────────────
     async def async_ui_updater(self):
@@ -124,30 +115,27 @@ class CircuitScene(QGraphicsScene):
             await asyncio.sleep(0)# lower values don't mean anything 0 == 0.005
 
     # ── Registry helpers ──────────────────────────────────────────────
-    def _ensure_registry_size(self, location: int):
-        """Grow comp_registry so index `location` is valid."""
-        if location >= len(self.comp_registry):
-            self.comp_registry.extend([None] * (location - len(self.comp_registry) + 1))
+    def sync_registry(self, location: int):
+        """Make comp_registry as long as the engine's gate list, one place per gate.
+        Gates inside an IC have no widget, so their places stay None."""
+        if hasattr(logic, 'gate_verse'): size = len(logic.gate_verse)
+        else:                            size = location + 1    # The Python engine has no such list
+        self.comp_registry.extend([None] * (size - len(self.comp_registry)))
 
     def register_comp(self, comp: CompItem):
         """Map a visual CompItem into comp_registry via its gate's location(s)."""
-        if comp._unit is None:
+        unit = comp._unit
+        if unit is None:
             return
-        if comp._unit.id == Const.IC_ID:
+        if unit.id == Const.IC_ID:
             # For ICs, each boundary pin's location maps to the IC's Pin widget
-            for i, logic_pin in enumerate(comp._unit.inputs):
-                self._ensure_registry_size(logic_pin.location)
-                self.comp_registry[logic_pin.location] = comp.input_pins[i]
-            
-            for i, logic_pin in enumerate(comp._unit.outputs):
-                self._ensure_registry_size(logic_pin.location)
-                self.comp_registry[logic_pin.location] = comp.output_pins[i]
+            places = list(zip(unit.inputs + unit.outputs, comp.input_pins + comp.output_pins))
         else:
-            loc = comp._unit.location
-            if loc<0:
-                print('Error Found')
-            self._ensure_registry_size(loc)
-            self.comp_registry[loc] = comp
+            places = [(unit, comp)]
+        
+        for gate, widget in places:
+            self.sync_registry(gate.location)
+            self.comp_registry[gate.location] = widget
 
     def unregister_comp(self, comp: CompItem):
         """Remove a visual CompItem from comp_registry."""
@@ -616,7 +604,7 @@ class CircuitScene(QGraphicsScene):
         self.iclist = []
         self.comp_registry=[]
         logic.clearcircuit()
-        self.undo_stack.setClean()
+        self.undo_stack.clear()
     
     def serialize(self) -> dict:
         """Doesn't include the iclist"""
@@ -698,7 +686,16 @@ class CircuitScene(QGraphicsScene):
 
 
     ###======= ACTIONS =======###
+    def undo(self):
+        self.skipWiring()    # A half-drawn wire isn't part of the circuit yet
+        self.undo_stack.undo()
+    
+    def redo(self):
+        self.skipWiring()
+        self.undo_stack.redo()
+    
     def removeFromSelection(self):
+        self.skipWiring()
         comps_to_delete = []
         wires_to_delete = []
         for item in self.selectedItems():

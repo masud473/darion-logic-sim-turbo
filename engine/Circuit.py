@@ -1,11 +1,12 @@
 
 import orjson
 import os
-from Gates import Gate, Variable, Profile, hide_profile, reveal_profile
+from typing import Any
+from Gates import Gate, Variable, Profile
 from Const import *
 import Const
 from IC import IC
-from Store import get, reset_loc
+from Store import get, reset_loc, namelist, _loc
 from collections import deque
 import asyncio
 import time
@@ -67,7 +68,7 @@ class Circuit:
         return 'Circuit'
     def set_mode(self, mode: int):
         set_MODE(mode)
-    def getcomponent(self, choice: int):
+    def getcomponent(self, choice: int) -> Any:
         """Create and register a new component."""
         gt = get(choice)
         if gt:
@@ -92,9 +93,8 @@ class Circuit:
     def delobj(self, gate:Gate|IC):
         if gate.id == IC_ID:
             for i in (gate.inputs+gate.outputs+gate.internal):
-                self.counter-=1
                 i.id=-i.id-1
-            self.counter -= gate.counter
+            self.counter -= gate.counter + 1
         else:
             self.counter -= 1
             gate.id=-gate.id-1
@@ -103,9 +103,8 @@ class Circuit:
     def renewobj(self,gate:Gate):
         if gate.id == IC_ID:
             for i in (gate.inputs+gate.outputs+gate.internal):
-                self.counter+=1
                 i.id=-i.id-1
-            self.counter += gate.counter
+            self.counter += gate.counter + 1
         else:
             self.counter += 1
             gate.id=-gate.id-1
@@ -139,7 +138,10 @@ class Circuit:
     def connect(self, target: Gate, source: Gate, index: int):
         """Connect source -> target at pin index."""
         prev = target.output
+        prev_source = source.output
         target.connect(source, index)
+        if prev_source != source.output:   # connect() may recompute an unknown source: tell its other targets
+            self.propagate(source)
         if not source.update:
             self.visual_queue.append(source)
             source.update=True
@@ -221,37 +223,59 @@ class Circuit:
         if prev != target.output:
             self.propagate(target)
 
-    def hide(self, gatelist: list):
-        """Soft delete — disconnect and remove from view."""
-        for gate in gatelist:
-            gate.hide()
+    def hide(self, gatelist: list, wires: list = []) -> list:
+        """Delete components, and loose wires given as (target, input index). Only the wires between a deleted gate and
+        one that stays are cut. Returns them as (target, source, input index): keep the list, reveal() needs it."""
+        for gate in gatelist:   # mark first: a deleted gate has a negative id
             self.delobj(gate)
-
+        cut = []   # (target, source, input index)
         for gate in gatelist:
-            if gate.id == IC_ID:
-                for pin in gate.outputs:
-                    self.propagate(pin)
-            else:
-                self.propagate(gate)
+            if gate.id == IC_ID:   # an IC is wired through its pins
+                inputs, outputs = gate.inputs, gate.outputs
+            else:                  # a gate is its own input and output
+                inputs, outputs = [gate], [gate]
+            # wires coming in from a gate that stays
+            for pin in inputs:
+                for index, source in enumerate(pin.sources):
+                    if source is not None and source.id >= 0:
+                        cut.append((pin, source, index))
+            # wires going out to a gate that stays
+            for pin in outputs:
+                for wire in pin.hitlist:
+                    if wire.target.id >= 0:
+                        cut.append((wire.target, pin, wire.index))
+        for target, index in wires:
+            source = target.sources[index] if target.id >= 0 and target.id != VARIABLE_ID else None
+            if source is not None and source.id >= 0:   # else it is cut already, or in the list
+                cut.append((target, source, index))
+        for target, _, index in cut:
+            target.soft_disconnect(index)
+        # targets that are not part of the cluster lost an input: they become unknown
+        lost = dict.fromkeys(target for target, _, _ in cut if target.id >= 0 and target.output != UNKNOWN)
+        for target in lost:
+            target.output = UNKNOWN
+        self.propagate(*lost)
+        return cut
 
-
-    def reveal(self, gatelist: list):
-        """Bring a hidden component back."""
+    def reveal(self, gatelist: list, cut: list):
+        """Undo hide(), given the same gates and the list it returned: bring the gates back, reconnect the cut wires, then let their sources
+        propagate together, in one wave. A latch that stayed may settle to another value than before."""
         for gate in reversed(gatelist):
-            if gate.id == IC_ID:
-                gate.reveal()
-            else:
-                self.renewobj(gate)
-                gate.reveal()
-
-        for gate in reversed(gatelist):
-            if gate.id == IC_ID:
-                for pin in gate.outputs:
-                    if pin.output!=UNKNOWN:
-                        self.propagate(pin)
-            else:
-                if gate.output!=UNKNOWN:
-                    self.propagate(gate)
+            self.renewobj(gate)
+            if get_MODE() == DESIGN:   # the mode may have changed while it was deleted
+                gate.reset()
+        for gate in gatelist:
+            if gate.id == VARIABLE_ID:
+                gate.process()
+        for target, source, index in cut:
+            target.soft_connect(source, index)
+        self.propagate(*dict.fromkeys(source for _, source, _ in cut if source.output != UNKNOWN))
+        # a deleted gate kept its output, but its source may be unknown now
+        for target, _, _ in cut:
+            old = target.output
+            target.process()
+            if target.output != old:
+                self.propagate(target)
 
     def output(self, gate: Gate):
         print(f'{gate} output is {gate.getoutput()}')
@@ -480,19 +504,22 @@ class Circuit:
         self.generate(circuit)
 
 
-    def transfer_info(self,gate:Gate, id:int):
-        if id>=IC_ID or id<0:
+    def transfer_info(self, gate: Gate, id: int):
+        """Change a gate's type in place; does nothing if its wiring doesn't fit the new type."""
+        if id >= IC_ID or id < 0 or gate.id < 0 or gate.id == IC_ID or gate.id == id:
             return
-        real_source=[source for source in gate.sources if source is not None ]
-        length=len(real_source)
-        if not real_source or (length==1 and id!=VARIABLE_ID) or (length>1 and id<VARIABLE_ID):
-            if gate.sources[0] is None:
-                self.objlist[gate.code[0]][gate.code[1]]=None
-                gate.id = id
-                gate.code=(id,len(self.objlist[id]))
-                self.objlist[id].append(gate)
-                gate.process()
-                self.propagate(gate)
+        old_code = gate.code
+        if not gate.retype(id):
+            return
+        self.objlist[old_code[0]][old_code[1]] = None
+        rank = len(self.objlist[id])
+        gate.code = (id, rank)
+        self.objlist[id].append(gate)
+        if id == VARIABLE_ID:
+            gate.codename = chr(ord('A') + rank % 26) + str((rank + 1) // 26)
+        else:
+            gate.codename = namelist[id] + '-' + str(rank + 1)
+        self.propagate(gate)
 
     def build_ic(self, pin_orientations: dict|None = None):
         my_ic=self.getcomponent(IC_ID)
@@ -570,10 +597,16 @@ class Circuit:
     def save_as_ic(self, location: str, ic_name: str = "IC", tag: str = "", description: str = "", components=None, pin_orientations: dict|None = None):
         '''sandboxing if components are given'''
         if components:
-            crct=Circuit()
-            crct.copy(components)
-            crct.paste()
-            crct.save_as_ic(location, ic_name, tag, description, pin_orientations=pin_orientations)
+            mode, next_loc = get_MODE(), _loc[0]
+            try:
+                crct=Circuit()
+                crct.copy(components)
+                crct.paste()
+                crct.save_as_ic(location, ic_name, tag, description, pin_orientations=pin_orientations)
+            finally:
+                # the sandbox resets the mode and the location counter, which this circuit still uses
+                set_MODE(mode)
+                _loc[0] = next_loc
             return
 
         if len(self.objlist[VARIABLE_ID]) or len(self.objlist[BUFFER_ID]):
@@ -598,7 +631,8 @@ class Circuit:
     def get_ic(self, location: str):
         with open(location, 'rb') as file:
             crct = orjson.loads(file.read())
-        if isinstance(crct[MAP], list):
+        # a circuit file is a list of gate records and can be shorter than an IC file
+        if isinstance(crct, list) and len(crct) > MAP and crct[ID] == IC_ID and isinstance(crct[MAP], list):
             return crct
         else:
             print('Cannot Convert to IC')
@@ -818,14 +852,14 @@ class Circuit:
                 next_time + (FanOut_delay[gate.id] * len(gate.hitlist))
             )
 
-    def propagate(self, origin: Gate):
+    def propagate(self, *origins: Gate):
         """Double-buffer, fixed-size queue — mirrors reactor's queue[2][LIMIT] pattern."""
         read_buf: list = self.queue[0]
         write_buf: list = self.queue[1]
-        read_end: int = 1
+        read_end: int = len(origins)
         write_end: int = 0
         counter: int = 0
-        read_buf[0] = origin
+        read_buf[:read_end] = origins
         
         while read_end > 0:
             if counter > self.counter:
@@ -860,7 +894,7 @@ class Circuit:
                         limit = target.inputlimit
                         if gate_type<0:
                             continue
-                        if gate_type>VARIABLE_ID:
+                        if gate_type>=BUFFER_ID:
                             if new_output>HIGH:target_output = new_output
                             else:target_output = new_output ^ (gate_type == NOT_ID)
                         else:

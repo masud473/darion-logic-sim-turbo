@@ -138,7 +138,7 @@ class DockTitleBar(QWidget):
         self.undo_btn = QPushButton("←")
         self.undo_btn.setFixedSize(BTN_SIZE, BTN_SIZE)
         self.undo_btn.setToolTip("Undo")
-        self.undo_btn.clicked.connect(undo_stack.undo)
+        self.undo_btn.clicked.connect(self.sidebar.cscene.undo)
         undo_stack.canUndoChanged.connect(self.undo_btn.setEnabled)
         self.undo_btn.setEnabled(undo_stack.canUndo())
 
@@ -146,7 +146,7 @@ class DockTitleBar(QWidget):
         self.redo_btn = QPushButton("→")
         self.redo_btn.setFixedSize(BTN_SIZE, BTN_SIZE)
         self.redo_btn.setToolTip("Redo")
-        self.redo_btn.clicked.connect(undo_stack.redo)
+        self.redo_btn.clicked.connect(self.sidebar.cscene.redo)
         undo_stack.canRedoChanged.connect(self.redo_btn.setEnabled)
         self.redo_btn.setEnabled(undo_stack.canRedo())
 
