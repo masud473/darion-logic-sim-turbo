@@ -79,12 +79,9 @@ class AppWindow(QMainWindow):
 
 
         ###======= PROPERTIES PANEL =======###
-        self.props_panel = PropertiesPanel(self)
+        self.props_panel = PropertiesPanel(self, self.view)
         self.cscene.selectionChanged.connect(
             lambda: self.props_panel.selectionChanged(self.cscene.selectedItems())
-        )
-        self.props_panel.setWindowFlags(
-            Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
         )
 
 
@@ -464,14 +461,9 @@ class AppWindow(QMainWindow):
 
 
     ###======= EVENTS =======###
-    def moveEvent(self, event):
-        super().moveEvent(event)
-        self.update_props_position()
-    
     def resizeEvent(self, event):
         super().resizeEvent(event)
         QSettings().setValue("main_window/geometry", self.saveGeometry())
-        self.update_props_position()
 
     def closeEvent(self, event):
         # To make sure a runtime error isn't raised when closing the app
@@ -504,11 +496,6 @@ class AppWindow(QMainWindow):
         theme.apply_palette(cast(QApplication, QApplication.instance()))
         self.cscene.update()
 
-    def update_props_position(self):
-        panel_x = self.x() + self.width() - self.props_panel.width() - 15
-        panel_y = self.y() + 65
-        self.props_panel.move(panel_x, panel_y)
-    
     def _show_output(self, title: str, func, dialog_class: type, returns_string: bool = False):
         #! This needs fixing so bad
         text = func()
@@ -565,6 +552,5 @@ if __name__ == "__main__":
     window.show()
 
     # Starts with an empty canvas
-    QTimer.singleShot(100, window.update_props_position)
     app.aboutToQuit.connect(lambda: QSettings().setValue("main_window/geometry", window.saveGeometry()))
     QtAsyncio.run(handle_sigint=True)

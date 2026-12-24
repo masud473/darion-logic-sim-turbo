@@ -10,8 +10,14 @@ from editor.circuit.commands import PropertyChangeCommand
 
 
 class PropertiesPanel(QWidget):
-    def __init__(self, parent=None):
+    MARGIN = 15    # Gap between the panel and the canvas corner
+
+    def __init__(self, parent: QWidget, view: QWidget):
+        """Floats inside `parent`, at the top-right corner of `view`"""
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.view = view
+        view.installEventFilter(self)
         self.comp: CompItem|None = None
         self.labels: dict[Prop, QLabel] = {}
         self.widgets: dict[Prop, QWidget] = {}
@@ -21,13 +27,23 @@ class PropertiesPanel(QWidget):
         self.closetimer.timeout.connect(self.closeTab)
         self.closetimer.setInterval(30)
 
+        # Opening waits a little, so that a click or a drag doesn't flash the panel
+        self.opentimer = QTimer()
+        self.opentimer.setSingleShot(True)
+        self.opentimer.timeout.connect(self.openTab)
+        self.opentimer.setInterval(150)
+
+        self.slide = QPropertyAnimation(self, b"pos", self)
+        self.slide.setDuration(120)
+        self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+
         self.buildUI()
         theme.theme_changed.connect(self.apply_theme)
         self.apply_theme()
         self.hide()
 
     def buildUI(self):
-        self.setFixedWidth(175)
+        self.setFixedWidth(200)    # Narrower than this hides the delay labels
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 12, 12, 12)
@@ -212,17 +228,52 @@ class PropertiesPanel(QWidget):
             self.comp = da_comp
             self.comp.addPropertyChangedListener(self.updateTab)
             self.updateTab()
+            if self.isHidden():
+                self.opentimer.start()
     
     
+    def openTab(self):
+        if self.comp is None: return
+        if QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            self.opentimer.start()    # Still dragging or box selecting, ask again later
+            return
+        
+        corner = self.cornerPos()
+        self.move(corner + QPoint(self.width() + self.MARGIN, 0))
+        self.show()
+        self.adjustSize()
+        self.raise_()
+        self.slide.setStartValue(self.pos())
+        self.slide.setEndValue(corner)
+        self.slide.start()
+
     def closeTab(self):
+        self.opentimer.stop()
+        if self.comp:
+            self.comp.removePropertyChangedListener(self.updateTab)
         self.comp = None
+        if self.isAncestorOf(QApplication.focusWidget()):
+            self.view.setFocus()    # Give the keyboard back to the canvas
         self.hide()
 
+    def cornerPos(self) -> QPoint:
+        x = self.view.width() - self.width() - self.MARGIN
+        return self.view.mapTo(self.parentWidget(), QPoint(x, self.MARGIN))
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest:
+            self.adjustSize()    # Different components have different numbers of rows
+        return result
+
+    def eventFilter(self, obj, event):
+        if obj is self.view and event.type() == QEvent.Type.Resize:
+            self.slide.stop()
+            self.move(self.cornerPos())
+        return super().eventFilter(obj, event)
+
     def updateTab(self):
-        if self.comp is None:
-            self.hide()
-            return
-            
+        if self.comp is None: return
 
         # Setting and unhiding properties
         compProps = self.comp.getProperties()
@@ -285,8 +336,6 @@ class PropertiesPanel(QWidget):
                     widget.setText(str(cprop))
             
             self.widgets[prop].blockSignals(False)
-
-        self.show()
 
 
     def changeProperty(self, prop: Prop, value):
