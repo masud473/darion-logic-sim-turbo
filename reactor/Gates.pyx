@@ -25,27 +25,6 @@ cdef inline void pop(HitList& hitlist,CPP_Gate* gate_infolist, CPP_Gate* target,
             break
         profile += 1
 
-cdef inline void hide(Profile& profile, CPP_Gate* gate_infolist, list gate_verse):
-    '''Sever one outgoing connection and zero out the target's source slot'''
-    cdef CPP_Gate* target_info = profile.target
-    if target_info.type != VARIABLE_ID:
-        target_info.logic -= profile.logic
-    target_info.inputlimit += 1
-    cdef int target_loc = target_info - gate_infolist
-    cdef Gate target_gate = <Gate>gate_verse[target_loc]
-    target_gate._sources[profile.index] = -1
-    profile.logic = 0
-
-cdef inline void reveal(Profile& profile, Gate source, list gate_verse):
-    '''Restore one outgoing connection and re-register the source in the target's book'''
-    cdef CPP_Gate* gate_infolist=(source.info - source.location)
-    cdef CPP_Gate* target_info = profile.target
-    target_info.inputlimit -= 1
-    cdef int target_loc = target_info - gate_infolist
-    cdef Gate target_gate = <Gate>gate_verse[target_loc]
-    target_gate._sources[profile.index] = source.location
-
-
 cdef class Gate:
     def __init__(self, int id, str name):
         self.codename = name
@@ -265,6 +244,18 @@ cdef class Gate:
         self_info.inputlimit += 1
         self_info.output = UNKNOWN
 
+    cdef void soft_disconnect(self, int index):
+        '''Remove the wire at pin index and nothing else: the output stays as it is'''
+        cdef uint8_t output = self.info.output
+        self.disconnect(index)
+        self.info.output = output
+
+    cdef void soft_connect(self, Gate source, int index):
+        '''Add the wire source -> self at pin index and nothing else. It counts as unknown until the source propagates'''
+        source.info.hitlist.emplace_back(self.info, index, <int>UNKNOWN)
+        self._sources[index] = source.location
+        self.info.inputlimit -= 1
+
     cdef void reset(self):
         '''Move all counted inputs back to unknown and set output to unknown'''
         cdef CPP_Gate* info = self.info
@@ -277,61 +268,6 @@ cdef class Gate:
         while profile < end:
             profile.logic = 0
             profile += 1
-
-    cdef void hide(self):
-        '''Detach this gate from the live graph without removing it from the lists'''
-        cdef Py_ssize_t i
-        cdef CPP_Gate* target_info
-        cdef Gate target_gate
-        cdef list sources
-        cdef int source_loc
-        cdef Py_ssize_t n
-        cdef CPP_Gate* gate_infolist = (self.info - self.location)
-        cdef CPP_Gate* info = &gate_infolist[self.location]
-        cdef Profile* profile = info.hitlist.begin()
-        cdef Profile* end = info.hitlist.end()
-        while profile < end:
-            hide(profile[0], gate_infolist, self.gate_verse)
-            profile += 1
-
-        sources = self._sources
-        if info.type != VARIABLE_ID:
-            n = len(sources)
-            for i in range(n):
-                source_loc = sources[i]
-                if source_loc != -1:
-                    src_info = &gate_infolist[source_loc]
-                    pop(src_info.hitlist,gate_infolist, &gate_infolist[self.location], i)
-
-        # 3. Zero out own state
-        info.output = UNKNOWN
-        if info.type != VARIABLE_ID:
-            info.logic = 0
-
-    cdef void reveal(self):
-        '''Re-attach this gate to the live graph and recompute its output'''
-        cdef list sources = self._sources
-        cdef Py_ssize_t i
-        cdef Py_ssize_t n = len(sources)
-        cdef int source_loc
-        cdef CPP_Gate* src_info
-        cdef CPP_Gate* gate_infolist=(self.info - self.location)
-        cdef CPP_Gate* info = &gate_infolist[self.location]
-        if info.type != VARIABLE_ID:
-            for i in range(n):
-                source_loc = sources[i]
-                if source_loc != -1:
-                    src_info = &gate_infolist[source_loc]
-                    src_info.hitlist.emplace_back(&gate_infolist[self.location], i, src_info.output)
-                    info.logic += (src_info.output == info.seed)
-
-        cdef Profile* profile = info.hitlist.begin()
-        cdef Profile* end = info.hitlist.end()
-        while profile < end:
-            reveal(profile[0], self, self.gate_verse)
-            profile += 1
-
-        self.process()
 
     cpdef bint setlimits(self, int size):
         '''Resize the input list; returns False if slots are in use and can't be trimmed, or if size is above 255

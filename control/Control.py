@@ -86,17 +86,18 @@ class Add_IC_UI(Command):
             self.ic.outputs[i].listener.append(self.output_update[i])
             
 class Delete(Command):
-    __slots__ = ['circuit', 'gatelist']
+    __slots__ = ['circuit', 'gatelist', 'cut']
     def __init__(self,circuit:Circuit, gatelist:list[Gate]):
         self.circuit = circuit
         self.gatelist = gatelist
+        self.cut = []   # the wires hide() cut: (target, source, input index)
     def execute(self):
         if self.gatelist is None:
             return False
-        self.circuit.hide(self.gatelist)
+        self.cut = self.circuit.hide(self.gatelist)
         return True
     def undo(self):
-        self.circuit.reveal(self.gatelist)
+        self.circuit.reveal(self.gatelist, self.cut)
     def redo(self):
         self.execute()
     

@@ -15,7 +15,7 @@ from Const cimport *
 from IC cimport IC
 from Store cimport get, decode, namelist
 from cpython.list cimport PyList_GET_SIZE, PyList_GET_ITEM
-from libc.stdint cimport uint8_t, int8_t, uintptr_t, uint64_t
+from libc.stdint cimport uint8_t, int8_t, uint32_t, uintptr_t, uint64_t
 from libc.string cimport memset
 from libcpp.unordered_map cimport unordered_map
 from libcpp.vector cimport vector
@@ -361,82 +361,91 @@ cdef class Circuit:
             self.queue[0][0] = info
             self.propagate(1)
 
-    cpdef void hide(self, list gatelist):
-        '''Hide a list of gates'''
-        cdef Gate pin
-        cdef IC ic
-        cdef Py_ssize_t end_point = 0
-        for gate in gatelist:
-            if gate.id == IC_ID:
-                ic = <IC>gate
-                ic.hide()
-            else:
-                pin = <Gate>gate
-                pin.hide()
-            '''make the gates invisible/ready for removal'''
+    cpdef list hide(self, list gatelist, list wires=[]):
+        '''Delete components, and loose wires given as (target, input index). Only the wires between a deleted gate and
+        one that stays are cut. Returns them as (target, source, input index): keep the list, reveal() needs it.'''
+        cdef Gate pin, source
+        cdef CPP_Gate* gate_infolist = self.gate_infolist.data()
+        cdef HitList* targets
+        cdef list cut = []   # (target, source, input index)
+        cdef list inputs, outputs
+        cdef int index, loc
+        cdef uint32_t k
+        for gate in gatelist:   # mark first: a deleted gate has a negative type
             self.delobj(gate)
-
-        if len(gatelist) > self.queue[0].size():
-            self.queue[0].resize(len(gatelist) * 2)
-            self.queue[1].resize(len(gatelist) * 2)
-
         for gate in gatelist:
-            '''Turn off the outputs of the gates/ propagates unknown values'''
-            if gate.id == IC_ID:
-                ic = <IC>gate
-                for pin in ic.outputs:
-                    if end_point >= self.queue[0].size():
-                        self.queue[0].resize(self.queue[0].size() * 2)
-                        self.queue[1].resize(self.queue[0].size())
-                    self.queue[0][end_point] = &self.gate_infolist[pin.location]
-                    end_point += 1
-            else:
-                if end_point >= self.queue[0].size():
-                    self.queue[0].resize(self.queue[0].size() * 2)
-                    self.queue[1].resize(self.queue[0].size())
-                self.queue[0][end_point] = &self.gate_infolist[(<Gate>gate).location]
-                end_point += 1
-        if end_point > 0:
-            self.propagate(end_point)
+            if gate.id == IC_ID:   # an IC is wired through its pins
+                inputs, outputs = gate.inputs, gate.outputs
+            else:                  # a gate is its own input and output
+                inputs, outputs = [gate], [gate]
+            # wires coming in from a gate that stays
+            for pin in inputs:
+                for index, loc in enumerate(pin._sources):
+                    if loc != -1 and gate_infolist[loc].type >= 0:
+                        cut.append((pin, self.gate_verse[loc], index))
+            # wires going out to a gate that stays
+            for pin in outputs:
+                targets = &pin.info.hitlist
+                for k in range(targets.size):
+                    if targets.data[k].target.type >= 0:
+                        loc = targets.data[k].target - gate_infolist
+                        cut.append((self.gate_verse[loc], pin, targets.data[k].index))
+        for pin, index in wires:
+            loc = pin._sources[index] if pin.id >= 0 and pin.id != VARIABLE_ID else -1
+            if loc != -1 and gate_infolist[loc].type >= 0:   # else it is cut already, or in the list
+                cut.append((pin, self.gate_verse[loc], index))
+        for pin, _, index in cut:
+            pin.soft_disconnect(index)
+        # targets that are not part of the cluster lost an input: they become unknown
+        lost = dict.fromkeys([wire[0] for wire in cut if wire[0].id >= 0 and wire[0].output != UNKNOWN])
+        for pin in lost:
+            pin.info.output = UNKNOWN
+        self._propagate_all(lost)
+        return cut
 
-    cpdef void reveal(self, list gatelist):
-        '''Reveal a list of gates'''
-        cdef Gate pin
-        cdef IC ic
+    cdef void _propagate_all(self, dict gates):
+        '''Propagate these gates together, in one wave'''
+        cdef Gate gate
         cdef Py_ssize_t end_point = 0
-        for gate in reversed(gatelist):
-            '''Renew the gates first. reverse order is cruical for proper retrieval'''
-            self.renewobj(gate)
-            if gate.id == IC_ID:
-                ic = <IC>gate
-                ic.reveal()
-            else:
-                pin = <Gate>gate
-                pin.reveal()
-
-        if len(gatelist) > self.queue[0].size():
-            self.queue[0].resize(len(gatelist) * 2)
-            self.queue[1].resize(len(gatelist) * 2)
-
-        for gate in reversed(gatelist):
-            if gate.id == IC_ID:
-                ic = <IC>gate
-                for pin in ic.outputs:
-                    if self.gate_infolist[pin.location].output != UNKNOWN:
-                        if end_point >= self.queue[0].size():
-                            self.queue[0].resize(self.queue[0].size() * 2)
-                            self.queue[1].resize(self.queue[0].size())
-                        self.queue[0][end_point] = &self.gate_infolist[pin.location]
-                        end_point += 1
-            else:
-                if self.gate_infolist[(<Gate>gate).location].output != UNKNOWN:
-                    if end_point >= self.queue[0].size():
-                        self.queue[0].resize(self.queue[0].size() * 2)
-                        self.queue[1].resize(self.queue[0].size())
-                    self.queue[0][end_point] = (<Gate>gate).info
-                    end_point += 1
+        if len(gates) > <Py_ssize_t>self.queue[0].size():
+            self.queue[0].resize(len(gates) * 2)
+            self.queue[1].resize(len(gates) * 2)
+        for gate in gates:
+            self.queue[0][end_point] = gate.info
+            end_point += 1
         if end_point > 0:
             self.propagate(end_point)
+
+    cdef bint _in_circuit(self, Gate gate):
+        '''False for a gate from before clearcircuit()'''
+        return 0 <= gate.location < len(self.gate_verse) and self.gate_verse[gate.location] is gate
+
+    cpdef void reveal(self, list gatelist, list cut):
+        '''Undo hide(), given the same gates and the list it returned: bring the gates back, reconnect the cut wires, then let their sources
+        propagate together, in one wave. A latch that stayed may settle to another value than before.'''
+        cdef Gate pin, source
+        cdef int index, old
+        for gate in reversed(gatelist):
+            self.renewobj(gate)
+            if MODE == DESIGN:   # the mode may have changed while it was deleted
+                if gate.id == IC_ID:
+                    (<IC>gate).reset()
+                else:
+                    (<Gate>gate).reset()
+        cut = [wire for wire in cut if self._in_circuit(wire[0]) and self._in_circuit(wire[1])]
+        for gate in gatelist:
+            if gate.id == VARIABLE_ID:
+                (<Gate>gate).process()
+        for pin, source, index in cut:
+            pin.soft_connect(source, index)
+        self._propagate_all(dict.fromkeys([wire[1] for wire in cut if wire[1].output != UNKNOWN]))
+        # a deleted gate kept its output, but its source may be unknown now
+        for pin, _, _ in cut:
+            old = pin.info.output
+            pin.process()
+            if pin.info.output != old:
+                self.queue[0][0] = pin.info
+                self.propagate(1)
 
     # Result
     cpdef void output(self, Gate gate):
@@ -960,7 +969,7 @@ cdef class Circuit:
         cdef list circuit
         with open(location, 'rb') as file:
             circuit = orjson.loads(file.read())
-        if len(circuit) == DESCRIPTION and isinstance(circuit[DESCRIPTION],str):
+        if circuit and not isinstance(circuit[0], list):   # an IC file starts with its name, a circuit file with a gate
             return
         self.generate(circuit)
 

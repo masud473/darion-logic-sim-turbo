@@ -74,6 +74,28 @@ Const.LIMIT = 100_000
 USE_OPTIMIZE = False if args.raw else True
 USE_COUNTER=not use_reactor
 
+if not use_reactor:
+    # The Python engine stores gate objects where the reactor stores locations. These read-only views and
+    # wrappers let the same tests, with the same checks, run on both.
+    import Store
+    _connect, _toggle = Circuit.connect, Circuit.toggle
+
+    def _all_gates(circuit):
+        stack = [g for group in circuit.objlist for g in group if g is not None]
+        while stack:
+            g = stack.pop()
+            if g.id == IC_ID: stack.extend(g.inputs + g.internal + g.outputs)
+            else: yield g
+
+    def _gate_at(circuit, gate):
+        return next(g for g in _all_gates(circuit) if g.location == gate) if isinstance(gate, int) else gate
+
+    Gate._sources = property(lambda gate: [-1 if s is None else s.location for s in gate.sources])
+    Circuit.gate_verse = property(lambda circuit: sorted(_all_gates(circuit), key=lambda g: g.location))
+    Circuit.connect = lambda circuit, target, source, index: _connect(circuit, target, _gate_at(circuit, source), index)
+    Circuit.toggle = lambda circuit, target, value: _toggle(circuit, _gate_at(circuit, target), value)
+    Circuit.set_wave_limit = lambda circuit, multiplier=2, offset=0: None   # its limit is fixed at gates + 1
+
 class AggressiveTestSuite:
     def __init__(self):
         self.circuit = Circuit()
@@ -1014,7 +1036,7 @@ class AggressiveTestSuite:
             nodes = TL.extract_netlist(c)
             exp = TL.zero_delay_settle(nodes, {x.location: x.value for x in c.get_variables()})
             for g in c.gate_verse:
-                if g.id != VAR and g.inputlimit != 0:
+                if g.id != VAR and -1 in g._sources:
                     continue                      # still has an open input slot -> output is UNKNOWN by design
                 if g.output != exp[g.location]:
                     return f"gate {g.location} ({TL.KIND_NAME.get(g.id, g.id)}) = {g.output}, oracle {exp[g.location]}"
@@ -1023,6 +1045,7 @@ class AggressiveTestSuite:
         def run_case(mode, src, dst, n_pins, rng):
             """Return False if the combination is not applicable, else True; failures go through assert_test."""
             Const.set_MODE(Const.DESIGN)
+            if not use_reactor: Store.reset_loc()   # locations are counted per process there, per circuit in the reactor
             c = Circuit()
             vs = [c.getcomponent(VAR) for _ in range(4)]
             for x in vs:
@@ -1125,9 +1148,9 @@ class AggressiveTestSuite:
 
         # hide / reveal
         probe = components['Probe']
-        c.hide([probe])
+        cut = c.hide([probe])
         self.assert_test(probe not in c.get_components(), "hide removes from canvas")
-        c.reveal([probe])
+        c.reveal([probe], cut)
         self.assert_test(probe in c.get_components(), "reveal restores to canvas")
 
         # listComponents / listVar (just call them, no assertions on output)
@@ -1309,9 +1332,9 @@ class AggressiveTestSuite:
         c.toggle(v1, Const.HIGH)
         c.toggle(v2, Const.HIGH)
         for gname, g in gates.items():
-            c.hide([g])
+            cut = c.hide([g])
             self.assert_test(g not in c.get_components(), f"Mixed: hide {gname}")
-            c.reveal([g])
+            c.reveal([g], cut)
             self.assert_test(g in c.get_components(), f"Mixed: reveal {gname}")
 
         # Disconnect and reconnect each gate (only if source is connected)
@@ -1347,12 +1370,11 @@ class AggressiveTestSuite:
         gates = [c.getcomponent(Const.AND_ID) for _ in range(500)]
         self.assert_test(len(c.get_components()) == 500, "500 gates added")
         
-        for g in gates[:250]:
-            c.hide([g])
+        cuts = [c.hide([g]) for g in gates[:250]]
         self.assert_test(len(c.get_components()) == 250, "250 after hiding")
         
-        for g in gates[:250]:
-            c.reveal([g])
+        for g, cut in zip(gates[:250], cuts):
+            c.reveal([g], cut)
         self.assert_test(len(c.get_components()) == 500, "500 after revealing")
 
     async def test_propagation_deep_chain(self):
@@ -1494,8 +1516,7 @@ class AggressiveTestSuite:
         
         middle = chain[5]
         for _ in range(100):
-            c.hide([middle])
-            c.reveal([middle])
+            c.reveal([middle], c.hide([middle]))
         
         self.assert_test(True, "100 hide/reveal cycles")
 
@@ -1838,8 +1859,7 @@ class AggressiveTestSuite:
         if USE_COUNTER:
             c.counter+=ic.counter
         for i in range(50):
-            ic.hide()
-            ic.reveal()
+            c.reveal([ic], c.hide([ic]))
         
         # Verify still works after hide/reveal cycles
         c.toggle(v, Const.LOW)
@@ -3169,8 +3189,7 @@ class AggressiveTestSuite:
         all_ok = True
         target = gates[5]  # Pick one gate to hot-swap
         for i in range(count):
-            c.hide([target])
-            c.reveal([target])
+            c.reveal([target], c.hide([target]))
             # After reveal, reconnect (hide breaks connections)
             c.connect(target, v, 0)
             c.connect(target, const_high, 1)
@@ -3855,6 +3874,8 @@ class ThoroughICTest:
         await self.test_macro_dffsr_scenarios()
         await self.test_macro_oscillation()
         await self.test_edits_after_optimize()
+        await self.test_rewire_delete_undo_reset()
+        await self.test_undo_is_valid()
 
         status = "PASS" if self.failed == 0 else "FAIL"
         summary = f"  [{status}] Thorough IC: {self.passed}/{self.tests_run} passed"
@@ -4466,8 +4487,8 @@ class ThoroughICTest:
             tr = []
             for op in ops:
                 if op[0] == "set": c.toggle(v[op[1]].location, op[2])
-                elif op[0] == "hide": c.hide([ics[0]])
-                elif op[0] == "reveal": c.reveal([ics[0]])
+                elif op[0] == "hide": cut = c.hide([ics[0]])
+                elif op[0] == "reveal": c.reveal([ics[0]], cut)
                 tr.append(tuple((q.output, qn.output) for q, qn in zip(Q, QN)))
             return tr
         for topo, n, hide in (("single", 1, False), ("single", 1, True), ("chain", 4, False), ("ring", 4, False), ("counter", 4, False)):
@@ -4503,6 +4524,195 @@ class ThoroughICTest:
             self.assert_true(c.timed_queue_size() > 0, f"Oscillation reaches the wave limit and goes to the timed queue ({mname})")
             self.assert_true(all(q.output in (0, 1) for q in qs), f"Flops clocked by the oscillating ring hold known values ({mname})")
             self.assert_true(c.eval_count > 0, f"Macro changes are counted in evaluations ({mname})")
+
+    async def test_undo_is_valid(self):
+        """Delete and undo must bring back every gate and wire and leave no invalid value: a gate with known inputs has the
+        right output, one with an open input is unknown. Without latches every value must equal an untouched twin's."""
+        self.log("undo compared with an untouched twin")
+        import random
+        flop = os.path.join(root_dir, "demos", "ICs", "DFF_gate.json")
+        def every(units):
+            return [g for u in units for g in (u.inputs + u.internal + u.outputs if u.id == IC_ID else [u])]
+        def values(units):
+            return [g.output for g in every(units)]
+        def wires(units):
+            place = {id(g): i for i, g in enumerate(every(units))}
+            return [[None if s is None else place[id(s)] for s in g.sources] for g in every(units) if g.id != VARIABLE_ID]
+        def valid(units):
+            for g in every(units):
+                if g.id == VARIABLE_ID: continue
+                got = [UNKNOWN if s is None else s.output for s in g.sources]
+                if None in g.sources:
+                    good = g.output == UNKNOWN
+                elif UNKNOWN in got:
+                    continue
+                elif g.id >= BUFFER_ID:
+                    good = g.output == (1 - got[0] if g.id == NOT_ID else got[0])
+                else:
+                    value = all(got) if g.id in (AND_ID, NAND_ID) else any(got) if g.id in (OR_ID, NOR_ID) else sum(got) % 2
+                    good = g.output == (int(value) ^ (g.id in (NAND_ID, NOR_ID, XNOR_ID)))
+                if not good: return False
+            return True
+        def build(seed, memory):
+            r = random.Random(seed)
+            c = self.setup_circuit(SIMULATE)
+            ins = [c.getcomponent(VARIABLE_ID) for _ in range(5)]
+            units, points = list(ins), list(ins)
+            for _ in range(r.randint(8, 25)):
+                kind = r.random()
+                if memory and kind < 0.15:
+                    ic = c.getIC(flop)
+                    for pin in ic.inputs: c.connect(pin, r.choice(points).location, 0)
+                    units.append(ic); points += ic.outputs
+                elif memory and kind < 0.3:
+                    q, n = c.getcomponent(NOR_ID), c.getcomponent(NOR_ID)
+                    for t, src, i in ((q, r.choice(points), 0), (n, r.choice(points), 0), (q, n, 1), (n, q, 1)): c.connect(t, src.location, i)
+                    units += [q, n]; points += [q, n]
+                else:
+                    g = c.getcomponent(r.choice([AND_ID, NAND_ID, OR_ID, NOR_ID, XOR_ID, XNOR_ID, BUFFER_ID, NOT_ID]))
+                    for i in range(len(g.sources)):
+                        if not memory or r.random() > 0.05: c.connect(g, r.choice(points).location, i)   # some inputs stay open
+                    units.append(g); points.append(g)
+            for _ in range(20): c.toggle(r.choice(ins).location, r.randint(0, 1))
+            return c, units, ins
+        for seed, memory in [(seed, memory) for seed in range(60) for memory in (False, True)]:
+            r = random.Random(seed + 1000)
+            c, units, ins = build(seed, memory)
+            c2, units2, ins2 = build(seed, memory)
+            deletes, left, kept = [], list(units), True
+            for _ in range(r.randint(1, 3)):   # one to three deletes, undone in reverse order
+                gone = r.sample(left, r.randint(1, min(8, len(left)))) if left else []
+                left = [u for u in left if u not in gone]
+                pins = [(g, i) for u in left for g in (u.inputs if u.id == IC_ID else [u] if u.id != VARIABLE_ID else [])
+                        for i, src in enumerate(g.sources) if src is not None]
+                loose = r.sample(pins, min(len(pins), r.randint(0, 2)))   # some wires are deleted on their own
+                inside = values(gone)
+                deletes.append((gone, c.hide(gone, loose)))
+                kept = kept and values(gone) == inside
+            while deletes: c.reveal(*deletes.pop())
+            name = f"(seed {seed}, {'with' if memory else 'without'} latches)"
+            self.assert_true(kept, f"deleted gates keep their outputs {name}")
+            self.assert_true(wires(units) == wires(units2), f"undo brings every wire back {name}")
+            self.assert_true(valid(units) and (memory or values(units) == values(units2)), f"undo leaves right values {name}")
+            for _ in range(12):
+                i, value = r.randrange(5), r.randint(0, 1)
+                c.toggle(ins[i].location, value); c2.toggle(ins2[i].location, value)
+            self.assert_true(valid(units) and (memory or values(units) == values(units2)), f"still right after more clicks {name}")
+
+    async def test_rewire_delete_undo_reset(self):
+        """A gate and what it drives stay right after rewiring, delete, undo and reset; deleting it makes its targets unknown."""
+        self.log("rewire, delete, undo and reset")
+        fn = {AND_ID: lambda a: a, XOR_ID: lambda a: 1 - a, NOT_ID: lambda a: 1 - a, BUFFER_ID: lambda a: a,
+              IC_INPUT_PIN_ID: lambda a: a, IC_OUTPUT_PIN_ID: lambda a: a}   # the second input, if any, is held at 1
+        for kind in fn:
+            for action in ("rewire", "delete and undo", "delete source and undo", "reset"):
+                for start in (0, 1):
+                    c = self.setup_circuit(SIMULATE)
+                    a, b, g, d = (c.getcomponent(k) for k in (VARIABLE_ID, VARIABLE_ID, kind, BUFFER_ID))
+                    c.connect(g, a.location, 0)
+                    if kind < BUFFER_ID: c.connect(g, b.location, 1)
+                    c.connect(d, g.location, 0)
+                    c.toggle(b.location, 1); c.toggle(a.location, start)
+                    unknown = True
+                    if action == "rewire":
+                        c.disconnect(g, 0); unknown = d.output == UNKNOWN; c.connect(g, a.location, 0)
+                    elif action == "reset":
+                        c.reset(); c.simulate(SIMULATE)
+                    else:
+                        gone = [g] if action == "delete and undo" else [a]
+                        cut = c.hide(gone); unknown = d.output == UNKNOWN; c.reveal(gone, cut)
+                    self.assert_true(unknown, f"type {kind}, {action}: what it drives is unknown meanwhile")
+                    good = True
+                    for value in (start, 1 - start, start):
+                        c.toggle(a.location, value)
+                        good = good and g.output == fn[kind](value) and d.output == g.output
+                    self.assert_true(good, f"type {kind}, {action}: right values afterwards")
+        # half of a small state machine deleted: on undo no flip-flop may start both halves at once and flip forever
+        import random
+        for seed in range(150):
+            r = random.Random(seed)
+            c = self.setup_circuit(SIMULATE)
+            clk = c.getcomponent(VARIABLE_ID); ins = [c.getcomponent(VARIABLE_ID) for _ in range(3)]
+            flops = [c.getIC(os.path.join(root_dir, "demos", "ICs", "DFF_gate.json")) for _ in range(3)]
+            points = ins + [pin for f in flops for pin in f.outputs]
+            gates = []
+            for _ in range(8):
+                g = c.getcomponent(r.choice([AND_ID, NAND_ID, OR_ID, NOR_ID, XOR_ID, NOT_ID]))
+                for i in range(len(g.sources)): c.connect(g, r.choice(points).location, i)
+                gates.append(g); points.append(g)
+            for f in flops: c.connect(f.inputs[0], clk.location, 0); c.connect(f.inputs[1], r.choice(points).location, 0)
+            for _ in range(10): c.toggle(r.choice(ins).location, r.randint(0, 1)); c.toggle(clk.location, 1); c.toggle(clk.location, 0)
+            units = [clk] + ins + flops + gates
+            gone = r.sample(units, len(units) // 2)
+            c.reveal(gone, c.hide(gone))
+            settled = c.runner is None   # a run that hits the wave limit is handed to the timed queue
+            if not settled: c.runner.cancel(); c.runner = None
+            self.assert_true(settled, f"state machine settles after undo (seed {seed})")
+        # delete a wire, wire the same pin to something else, delete that too, then undo it all
+        c = self.setup_circuit(SIMULATE)
+        a, b, n = (c.getcomponent(k) for k in (VARIABLE_ID, VARIABLE_ID, NOT_ID))
+        c.connect(n, a.location, 0); first = c.hide([], [(n, 0)]); c.connect(n, b.location, 0); second = c.hide([], [(n, 0)])
+        c.reveal([], second); self.assert_true(n.sources[0] is b, "undo brings the second wire back")
+        c.disconnect(n, 0); c.reveal([], first); self.assert_true(n.sources[0] is a, "undo brings the first wire back")
+        # an old undo step used after the circuit was cleared does nothing
+        cut = c.hide([], [(n, 0)]); self.assert_true(cut == [(n, a, 0)], "hide returns the wires it cut")
+        c.clearcircuit(); c.reveal([], cut); self.assert_true(c.get_components() == [], "old undo after clear is ignored")
+        # delete and undo a whole IC
+        c = self.setup_circuit(SIMULATE)
+        i, n, o = (c.getcomponent(k) for k in (IC_INPUT_PIN_ID, NOT_ID, IC_OUTPUT_PIN_ID))
+        c.connect(n, i.location, 0); c.connect(o, n.location, 0)
+        path = os.path.join(tempfile.gettempdir(), f"undo_ic_{os.getpid()}.json")
+        c.save_as_ic(path, "Inverter", "", "")
+        c = self.setup_circuit(SIMULATE)
+        a = c.getcomponent(VARIABLE_ID); ic = c.getIC(path); d = c.getcomponent(BUFFER_ID)
+        os.remove(path)
+        c.connect(ic.inputs[0], a.location, 0); c.connect(d, ic.outputs[0].location, 0)
+        cut = c.hide([ic]); self.assert_true(d.output == UNKNOWN and ic not in c.get_components(), "deleted IC: what it drives is unknown")
+        c.reveal([ic], cut); self.assert_true(d.output == 1 and ic in c.get_components(), "undone IC is back")
+        c.toggle(a.location, 1); self.assert_true(d.output == 0, "undone IC works")
+        cut = c.hide([ic]); c.toggle(a.location, 0); c.reveal([ic], cut)
+        self.assert_true(d.output == 1, "undone IC sees an input that changed while it was deleted")
+        cut = c.hide([a, ic, d]); self.assert_true(c.get_components() == [], "several components deleted together")
+        c.reveal([a, ic, d], cut); c.toggle(a.location, 1)
+        self.assert_true(ic.outputs[0].output == 0 and d.output == 0, "wires between components deleted together come back")
+        cut = c.hide([ic]); c.reset(); c.reveal([ic], cut)
+        self.assert_true(all(g.output == UNKNOWN for g in ic.inputs + ic.internal + ic.outputs), "undo in design mode: unknown everywhere")
+        c.simulate(SIMULATE); self.assert_true(d.output == 0, "and right again after simulate")
+        # a latch made of loose gates keeps its value too, when the whole latch is deleted
+        for value in (0, 1):
+            c = self.setup_circuit(SIMULATE)
+            r, s, q, nq, d = (c.getcomponent(k) for k in (VARIABLE_ID, VARIABLE_ID, NOR_ID, NOR_ID, BUFFER_ID))
+            for t, src, i in ((q, r, 0), (q, nq, 1), (nq, s, 0), (nq, q, 1), (d, q, 0)): c.connect(t, src.location, i)
+            for x in ((r, s) if value else (s, r)): c.toggle(x.location, 1); c.toggle(x.location, 0)
+            for gone in ([q, nq], [r, s, q, nq], [q, nq, d], [r, s, q, nq, d]):
+                for _ in range(2):
+                    cut = c.hide(gone)
+                    self.assert_true(d in gone or d.output == UNKNOWN, "deleted latch: what it drives is unknown")
+                    c.optimize(); c.reveal(gone, cut)
+                    self.assert_true((q.output, nq.output, d.output) == (value, 1 - value, value), f"loose latch still holds {value} after delete and undo of {len(gone)}")
+            cut = c.hide([q, nq]); c.toggle((r if value else s).location, 1); c.reveal([q, nq], cut)
+            self.assert_true(d.output == 1 - value, "loose latch follows an input that changed while it was deleted")
+        for count in range(1, 9):   # a file with exactly 5 components used to crash the reactor
+            c = self.setup_circuit(SIMULATE)
+            for _ in range(count): c.getcomponent(VARIABLE_ID)
+            path = os.path.join(tempfile.gettempdir(), f"small_{os.getpid()}.json")
+            c.writetojson(path); c = self.setup_circuit(SIMULATE); c.readfromjson(path); os.remove(path)
+            self.assert_true(len(c.get_components()) == count, f"circuit file with {count} components loads")
+        # a gate-level flip-flop keeps its value through delete, undo and redo
+        flop = os.path.join(root_dir, "demos", "ICs", "DFF_gate.json")
+        for value in (0, 1):
+            c = self.setup_circuit(SIMULATE)
+            clk, din, ic, d = c.getcomponent(VARIABLE_ID), c.getcomponent(VARIABLE_ID), c.getIC(flop), c.getcomponent(BUFFER_ID)
+            ck, dp, q = self._ic_pin(ic, "CLK", "CK"), self._ic_pin(ic, "D"), self._ic_pin(ic, "Q", out=True)
+            c.connect(ck, clk.location, 0); c.connect(dp, din.location, 0); c.connect(d, q.location, 0)
+            def load(x):
+                c.toggle(din.location, x); c.toggle(clk.location, 1); c.toggle(clk.location, 0)
+            load(1 - value); load(value); c.toggle(din.location, 1 - value)
+            for gone in ([ic], [din, ic], [ic, d], [clk, din, ic, d]):
+                for _ in range(2):
+                    c.reveal(gone, c.hide(gone))
+                    self.assert_true(q.output == value and d.output == value, f"flip-flop still holds {value} after delete and undo of {len(gone)}")
+            load(1 - value); self.assert_true(d.output == 1 - value, "and still clocks")
 
     async def test_edits_after_optimize(self):
         """Random acyclic circuits: after edits (new gates, disconnect, reconnect, a second optimize) every fully connected gate with
@@ -5409,8 +5619,10 @@ class TestTimeTravel(unittest.TestCase):
         self.do(Delete(self.circuit, [s_var, r_var, nor_q, nor_not_q]))
         self.assertEqual(len(self.circuit.get_components()), 0)
         
-        # Book counts should be cleared on hide
-        self.assertEqual(nor_q.book[Const.HIGH], 0)
+        # A deleted gate keeps its inputs and output: R and Q' are both still HIGH for nor_q
+        self.assertEqual(nor_q.book[Const.HIGH], 2)
+        self.assertEqual(nor_q.output, Const.LOW)
+        self.assertEqual(nor_not_q.output, Const.HIGH)
 
         # Restore the circuit
         self.em.undo()

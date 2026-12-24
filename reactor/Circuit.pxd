@@ -4,6 +4,7 @@ from libcpp.vector cimport vector
 from libcpp.deque cimport deque
 from Const cimport LIMIT, TOTAL
 from IC cimport IC
+from libc.stdint cimport uint8_t
 
 cdef extern from "<queue>" namespace "std" nogil:
     cdef cppclass priority_queue[T, Container=*, Compare=*]:
@@ -72,8 +73,10 @@ cdef class Circuit:
     cpdef void writetojson(self, str location)
     cpdef void refresh(self)
     cpdef void renewobj(self, object obj)
-    cpdef void hide(self, list gatelist)
-    cpdef void reveal(self, list gatelist)
+    cpdef list hide(self, list gatelist, list wires=*)
+    cdef void _propagate_all(self, dict gates)
+    cdef bint _in_circuit(self, Gate gate)
+    cpdef void reveal(self, list gatelist, list cut)
     cpdef void output(self, Gate gate)
     cpdef void ic_pin_change(self)
     cpdef void reorder(self, object gate, int index)

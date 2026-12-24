@@ -4,7 +4,7 @@
 # cython: initializedcheck=False
 # cython: cdivision=True
 # cython: nonecheck=False
-from Gates cimport Gate, Probe, Profile, CPP_Gate, hide, reveal, pop, vector,CPP_Gate,vector
+from Gates cimport Gate, Probe, Profile, CPP_Gate, vector
 from Store cimport get, decode
 from Const cimport *
 from cpython.list cimport PyList_GET_SIZE, PyList_GET_ITEM
@@ -156,62 +156,6 @@ cdef class IC:
             gate.clone(i, pseudo)
             if is_seq and gate.id == IC_OUTPUT_PIN_ID and gate.info != NULL:
                 gate.info.flags |= FLAG_BOUNDARY
-
-    cpdef void hide(self):
-        '''Cut the IC out of the live graph — disconnects output targets and drops input registrations'''
-        cdef Gate pin_out, pin_in, src
-        cdef CPP_Gate* pin_out_info
-        cdef CPP_Gate* src_info
-        cdef Profile* hitlist
-        cdef int index
-        cdef size_t i, sz
-
-        # Disconnect outputs from external targets
-        cdef CPP_Gate* gate_infolist = self.gate_infolist_ptr[0].data()
-        for pin_out in self.outputs:
-            pin_out_info = &gate_infolist[pin_out.location]
-            hitlist = pin_out_info.hitlist.begin()
-            pend = pin_out_info.hitlist.end()
-            while hitlist < pend:
-                hide(hitlist[0], gate_infolist, self.gate_verse)
-                hitlist += 1
-
-        # Disconnect inputs from external sources
-        for pin_in in self.inputs:
-            for index, source_loc in enumerate(<list>pin_in._sources):
-                if source_loc != -1:
-                    src_info = &gate_infolist[source_loc]
-                    pop(src_info.hitlist,gate_infolist, &gate_infolist[pin_in.location], index)
-
-    cpdef void reveal(self):
-        '''Plug the IC back into the live graph — re-registers inputs and reconnects output targets'''
-        cdef Gate pin_in, pin_out, source
-        cdef CPP_Gate* pin_in_info
-        cdef CPP_Gate* pin_out_info
-        cdef CPP_Gate* src_info
-        cdef Profile* hitlist
-        cdef size_t i, sz
-        cdef CPP_Gate* gate_infolist = self.gate_infolist_ptr[0].data()
-        # Re-register in external source hitlists
-
-        cdef int source_loc
-        for pin_in in self.inputs:
-            pin_in_info = &gate_infolist[pin_in.location]
-            source_loc = pin_in._sources[0]
-            if source_loc != -1:
-                src_info = &gate_infolist[source_loc]
-                src_info.hitlist.emplace_back(&gate_infolist[pin_in.location], 0, src_info.output)
-                pin_in.info.logic+=(src_info.output==pin_in.info.seed)
-            pin_in.process()
-
-        # Reconnect output targets via hitlist
-        for pin_out in self.outputs:
-            pin_out_info = &gate_infolist[pin_out.location]
-            hitlist = pin_out_info.hitlist.begin()
-            pend = pin_out_info.hitlist.end()
-            while hitlist < pend:
-                reveal(hitlist[0], pin_out, self.gate_verse)
-                hitlist += 1
 
     cpdef void reset(self):
         '''Reset all internal gates back to unknown state'''

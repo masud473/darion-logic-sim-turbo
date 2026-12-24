@@ -1,4 +1,5 @@
 
+from typing import Any
 from Gates import Gate
 from IC import IC
 import Const
@@ -23,7 +24,7 @@ namelist = (
 # pointer/reference that both Circuit.getcomponent and IC.getcomponent share.
 _loc: list = [0]
 
-def get(choice: int):
+def get(choice: int) -> Any:
     if choice == IC_ID:
         return IC(choice, namelist[choice] if DEBUG else None)
     else:
