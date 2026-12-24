@@ -1,18 +1,17 @@
-from typing import Any
 from Gates import Gate
 from Circuit import Circuit
 
 class Command:
-    def execute(self) -> Any: pass
-    def undo(self) -> Any: pass
-    def redo(self) -> Any: pass
+    def execute():pass
+    def undo():pass
+    def redo():pass
 
 class Add(Command):
     __slots__ = ['circuit', 'choice', 'gate']
     def __init__(self, circuit:Circuit, choice:int):
         self.circuit = circuit
         self.choice=choice
-        self.gate: Any = None
+        self.gate = None
     def execute(self):
         self.gate=self.circuit.getcomponent(self.choice)
         return self.gate is not None
@@ -25,7 +24,7 @@ class AddUI(Command):
     def __init__(self, circuit:Circuit, choice:int,update):
         self.circuit = circuit
         self.choice=choice
-        self.gate: Any = None
+        self.gate = None
         self.update=update
     def execute(self):
         self.gate=self.circuit.getcomponent(self.choice)
@@ -46,7 +45,7 @@ class AddIC(Command):
     def __init__(self,circuit:Circuit, location:str):
         self.circuit = circuit
         self.location = location
-        self.ic: Any = None
+        self.ic = None
     def execute(self):
         self.ic = self.circuit.getIC(self.location)
         return self.ic is not None
@@ -61,7 +60,7 @@ class Add_IC_UI(Command):
     def __init__(self,circuit:Circuit, location:str,input_update,output_update):
         self.circuit = circuit
         self.location = location
-        self.ic: Any = None
+        self.ic = None
         self.input_update=input_update
         self.output_update=output_update
     def execute(self):

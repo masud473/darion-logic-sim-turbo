@@ -82,6 +82,12 @@ cdef class IC:
             self.pin_orientations = dictionary[PIN_ORIENTATIONS]
         self.load_components(dictionary, pseudo) # first phase, loading to hashmap pseudo
         self.clone(pseudo) # second phase, wiring up
+        cdef str name_lower = self.custom_name.lower()
+        cdef Gate out_g
+        if ('dff' in name_lower) or ('flip' in name_lower) or ('latch' in name_lower) or ('tlat' in name_lower):
+            for out_g in self.outputs:
+                if out_g.info != NULL:
+                    out_g.info.flags |= FLAG_BOUNDARY
 
     cpdef void load_components(self, list dictionary, unordered_map[int,int]& pseudo):
         '''Instantiate the IC's internal gates and map their old locations to new ones
@@ -143,9 +149,13 @@ cdef class IC:
         '''Wire up the IC's gates into the parent circuit using the resolved location map'''
         cdef Gate gate
         cdef tuple code
+        cdef str name_lower = self.custom_name.lower()
+        cdef bint is_seq = ('dff' in name_lower) or ('flip' in name_lower) or ('latch' in name_lower) or ('tlat' in name_lower)
         for i in self.map:
             gate = <Gate>PyList_GET_ITEM(self.gate_verse, pseudo[i[LOCATION]])
             gate.clone(i, pseudo)
+            if is_seq and gate.id == IC_OUTPUT_PIN_ID and gate.info != NULL:
+                gate.info.flags |= FLAG_BOUNDARY
 
     cpdef void reset(self):
         '''Reset all internal gates back to unknown state'''
@@ -182,8 +192,8 @@ cdef class IC:
             for pin in self.inputs:
                 targets = []
                 pin_info = &gate_infolist[pin.location]
-                p = pin_info.hitlist.data()
-                pend = p + pin_info.hitlist.size()
+                p = pin_info.hitlist.begin()
+                pend = pin_info.hitlist.end()
                 while p < pend:
                     targets.append(str(<Gate>PyList_GET_ITEM(gate_verse, p.target - gate_infolist)))
                     p += 1
@@ -199,8 +209,8 @@ cdef class IC:
                     ch_str = f"val:{pin.sources}"
                 tgt = []
                 pin_info = &gate_infolist[pin.location]
-                p = pin_info.hitlist.data()
-                pend = p + pin_info.hitlist.size()
+                p = pin_info.hitlist.begin()
+                pend = pin_info.hitlist.end()
                 while p < pend:
                     tgt.append(str(<Gate>PyList_GET_ITEM(gate_verse, p.target - gate_infolist)))
                     p += 1

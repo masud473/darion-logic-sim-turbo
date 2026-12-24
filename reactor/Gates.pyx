@@ -12,16 +12,16 @@ from Store cimport decode
 from libc.stdint cimport uint8_t
 from libcpp.unordered_map cimport unordered_map
 
-cdef inline void pop(vector[Profile]& hitlist,CPP_Gate* gate_infolist, CPP_Gate* target, int pin_index):
+cdef inline void pop(HitList& hitlist,CPP_Gate* gate_infolist, CPP_Gate* target, int pin_index):
     '''Remove a specific entry from a hitlist by target gate and pin index'''
-    cdef Profile* profile = hitlist.data()
-    cdef Profile* end = profile + hitlist.size()
+    cdef Profile* profile = hitlist.begin()
+    cdef Profile* end = hitlist.end()
     while profile < end:
         if profile.target == target and profile.index == pin_index:
             if target.type != VARIABLE_ID:
-                target.logic -= (profile.output == target.seed)
+                target.logic -= profile.logic
             profile[0] = (end-1)[0] # swap and pop
-            hitlist.pop_back()
+            hitlist.size -= 1
             break
         profile += 1
 
@@ -61,8 +61,8 @@ cdef class Gate:
         cdef list targets = []
         cdef CPP_Gate* base = (self.info - self.location)
         cdef CPP_Gate* info=base+self.location
-        cdef Profile* profile = info.hitlist.data()
-        cdef Profile* end = profile + info.hitlist.size()
+        cdef Profile* profile = info.hitlist.begin()
+        cdef Profile* end = info.hitlist.end()
         cdef list gate_verse = self.gate_verse
         while profile < end:
             targets.append(<Gate>(PyList_GET_ITEM(gate_verse, profile.target - base)))
@@ -75,10 +75,10 @@ cdef class Gate:
         cdef list res = []
         cdef CPP_Gate* base = (self.info - self.location)
         cdef CPP_Gate* info = base + self.location
-        cdef Profile* profile = info.hitlist.data()
-        cdef Profile* end = profile + info.hitlist.size()
+        cdef Profile* profile = info.hitlist.begin()
+        cdef Profile* end = info.hitlist.end()
         while profile < end:
-            res.append((profile.target - base, profile.output, profile.index))
+            res.append((profile.target - base, profile.logic, profile.index))
             profile += 1
         return res
 
@@ -218,6 +218,8 @@ cdef class Gate:
         if self_info.type == VARIABLE_ID or self._sources[index] != -1:
             return
         cdef CPP_Gate* src_info = &gate_infolist[source]
+        if src_info.type == MACRO_GATE_ID:  # its hitlist slot holds the macro core, it drives through its output gates
+            return
         
         if src_info.output == UNKNOWN:
             (<Gate>PyList_GET_ITEM(self.gate_verse, source)).process()
@@ -261,18 +263,19 @@ cdef class Gate:
             info.logic = 0
         info.output = UNKNOWN
         info.flags &= ~FLAG_SCHEDULED
-        cdef Profile* profile = info.hitlist.data()
-        cdef Profile* end = profile + info.hitlist.size()
+        cdef Profile* profile = info.hitlist.begin()
+        cdef Profile* end = info.hitlist.end()
         while profile < end:
-            profile.output = UNKNOWN
+            profile.logic = 0
             profile += 1
 
     cpdef bint setlimits(self, int size):
-        '''Resize the input list; returns False if slots are in use and can't be trimmed'''
+        '''Resize the input list; returns False if slots are in use and can't be trimmed, or if size is above 255
+        (inputlimit, reserved and the logic counter are uint8, so a wider gate would silently wrap)'''
         cdef CPP_Gate* info = self.info
         cdef int i
         cdef int current
-        if size < 2 or info.type >= SINGLE_INPUT_ID:
+        if size < 2 or size > 255 or info.type >= SINGLE_INPUT_ID:
             return False
         current = len(self._sources)
 
@@ -280,6 +283,7 @@ cdef class Gate:
             for _ in range(size - current):
                 self._sources.append(-1)
             info.inputlimit += (size - current)
+            info.reserved = size
             self.process()
             return True
         elif size < current:
@@ -289,9 +293,99 @@ cdef class Gate:
             for i in range(current - size):
                 self._sources.pop()
             info.inputlimit -= (current - size)
+            info.reserved = size
             self.process()
             return True
         return False
+
+    cpdef bint retype(self, int new_id):
+        '''Change this gate's type in place; returns False if the current wiring doesn't fit the new type.
+        Rewrites seed/mask/invert and the input slots, then re-derives the logic counter and the
+        seed/logic cached in each source's hitlist entry. Caller handles objlist bookkeeping and propagation'''
+        cdef CPP_Gate* gate_infolist = self.info - self.location
+        cdef CPP_Gate* info = &gate_infolist[self.location]
+        cdef CPP_Gate* src_info
+        cdef Profile* profile
+        cdef Profile* end
+        cdef int old_id = info.type
+        cdef int pin, src_loc, new_pin, slots, limit
+        cdef list pins = []
+        cdef list new_sources
+        cdef tuple item
+        if new_id == old_id or new_id < 0 or new_id >= IC_ID or old_id < 0 or old_id >= IC_ID:
+            return False
+        for pin in range(len(self._sources)):
+            if self._sources[pin] != -1:
+                pins.append((pin, self._sources[pin]))
+        if new_id == VARIABLE_ID:
+            if pins: return False
+            slots = 1
+            limit = 0
+        elif new_id >= SINGLE_INPUT_ID:
+            if len(pins) > 1: return False
+            slots = 1
+            limit = 1
+        else:
+            slots = len(self._sources) if old_id < SINGLE_INPUT_ID else 2
+            limit = slots
+
+        # move the (at most one) surviving input to its new slot and fix the pin index stored in the source's hitlist
+        new_sources = [-1] * slots
+        for item in pins:
+            pin = item[0]
+            src_loc = item[1]
+            new_pin = pin if pin < slots else 0
+            new_sources[new_pin] = src_loc
+            profile = gate_infolist[src_loc].hitlist.begin()
+            end = gate_infolist[src_loc].hitlist.end()
+            while profile < end:
+                if profile.target == info and profile.index == pin:
+                    profile.index = new_pin
+                    break
+                profile += 1
+        self._sources = new_sources
+
+        info.type = new_id
+        self.id = new_id
+        info.reserved = limit
+        info.inputlimit = limit - len(pins)
+        info.flags &= ~(FLAG_NEGATE | FLAG_SCHEDULED)   # FLAG_NEGATE shares bit 0 with FLAG_VALUE
+        info.logic = 0
+        info.mask = 0xFF
+        info.seed = 1
+        if new_id == VARIABLE_ID:
+            if self.delay_book is None:
+                self.delay_book = [0, 0, 0]
+        else:
+            if new_id == AND_ID:
+                info.flags |= FLAG_NEGATE
+                info.seed = 0
+            elif new_id == NAND_ID:
+                info.seed = 0
+            elif new_id == NOR_ID:
+                info.flags |= FLAG_NEGATE
+            elif new_id == NOT_ID:
+                info.seed = 0
+            elif new_id == XOR_ID:
+                info.mask = 1
+            elif new_id == XNOR_ID:
+                info.flags |= FLAG_NEGATE
+                info.mask = 1
+            # OR, BUFFER and the pins keep seed 1 / mask 0xFF / no invert
+            for item in pins:
+                new_pin = item[0] if item[0] < slots else 0
+                src_info = &gate_infolist[item[1]]
+                profile = src_info.hitlist.begin()
+                end = src_info.hitlist.end()
+                while profile < end:
+                    if profile.target == info and profile.index == new_pin:
+                        profile.seed = info.seed
+                        profile.logic = (src_info.output == info.seed)
+                        info.logic += profile.logic
+                        break
+                    profile += 1
+        self.process()
+        return True
 
     cpdef str getoutput(self):
         '''Return the output as a human-readable character: T, F, E, or X'''
@@ -333,6 +427,8 @@ cdef class Gate:
             if dictionary[VALUE]: info.flags |= FLAG_VALUE
             else: info.flags &= ~FLAG_VALUE
         else:
+            if dictionary[INPUTLIMIT] > 255:
+                raise ValueError(f"gate {self.custom_name!r} has {dictionary[INPUTLIMIT]} inputs; the maximum is 255")
             self.setlimits(dictionary[INPUTLIMIT])
             for index, source in enumerate(dictionary[SOURCES]):
                 if source != -1:
@@ -357,6 +453,122 @@ cdef class Gate:
 
 cdef class Variable(Gate):
     pass
+
+# Macro kinds: input and output pin names. The behaviour of each kind is its C++ core (Macro.h, make_core).
+MACRO_KINDS = {
+    'dff': (('CK', 'D'), ('Q', 'QN')),
+    'dffsr': (('CK', 'D', 'RN', 'SN'), ('Q', 'QN')),
+}
+
+def macro_map(str kind, int init=UNKNOWN):
+    '''The IC data (as in an IC file) for a macro: input pins -> macro gate -> output pins. The core writes the
+    output pins directly; they have no source'''
+    cdef tuple ins = MACRO_KINDS[kind][0]
+    cdef tuple outs = MACRO_KINDS[kind][1]
+    cdef int n_in = len(ins), n_out = len(outs), macro = n_in
+    cdef list out_pins = [macro + 1 + j for j in range(n_out)]
+    cdef list m = [[name, IC_INPUT_PIN_ID, i, 1, [-1]] for i, name in enumerate(ins)]
+    m.append(['', MACRO_GATE_ID, macro, n_in, list(range(n_in)), kind, out_pins, init])
+    m += [[name, IC_OUTPUT_PIN_ID, out_pins[j], 1, [-1]] for j, name in enumerate(outs)]
+    return [kind, IC_ID, [], '', m]
+
+cdef class MacroGate(Gate):
+    '''A gate whose evaluation is done by a C++ core: its inputs are ordinary sources, it drives the gates listed in
+    outs (its IC's output pins, which have no source) directly, and it keeps the core in its hitlist slot (it has no
+    fan-out of its own)'''
+    def __init__(self, int id, str name):
+        Gate.__init__(self, id, name)
+        self.kind = ''
+        self.outs = []
+        self._sources = []
+
+    def __dealloc__(self):
+        if self.core != NULL:
+            del self.core
+            self.core = NULL
+
+    @property
+    def init(self):
+        '''Power-up / after-reset state of the macro (0, 1 or 2 = unknown, the default)'''
+        return self.core.init if self.core != NULL else UNKNOWN
+
+    @init.setter
+    def init(self, int value):
+        if self.core != NULL:
+            self.core.init = value
+
+    @property
+    def memory(self):
+        '''Input values the core saw at its last eval'''
+        if self.core == NULL:
+            return []
+        return [self.core.memory[i] for i in range(self.core.n_in)]
+
+    cpdef bint setup(self, str kind):
+        '''Attach the core for kind and size the input list; once, before any connection'''
+        if self.core != NULL or kind not in MACRO_KINDS:
+            return False
+        cdef bytes name = kind.encode()
+        self.core = make_core(name)
+        if self.core == NULL:
+            return False
+        self.kind = kind
+        self._sources = [-1] * self.core.n_in
+        self.info.inputlimit = self.core.n_in
+        self.info.reserved = self.core.n_in
+        self.info.hitlist.data = <Profile*><void*>self.core
+        return True
+
+    cpdef void sync_core(self):
+        '''Refill the core's pin locations and the hitlist link (after loading or optimize())'''
+        cdef int i
+        if self.core == NULL:
+            return
+        for i in range(self.core.n_in):
+            self.core.inputs[i] = self._sources[i]
+        for i in range(min(self.core.n_out, len(self.outs))):
+            self.core.outputs[i] = (<Gate>self.outs[i]).location
+        self.info.hitlist.data = <Profile*><void*>self.core
+        self.info.hitlist.size = 0
+        self.info.hitlist.capacity = 0
+
+    cdef void process(self):
+        '''Wiring never gives a macro gate a value: it stays unknown until an input change reaches it in a wave
+        and its core runs'''
+        self.info.output = UNKNOWN
+
+    cdef void reset(self):
+        Gate.reset(self)
+        if self.core != NULL:
+            self.core.reset()
+
+    cpdef list full_data(self):
+        cdef list dictionary = Gate.full_data(self)
+        dictionary.append(self.kind)
+        dictionary.append([(<Gate>o).location for o in self.outs])
+        dictionary.append(self.init)
+        return dictionary
+
+    cpdef list partial_data(self):
+        cdef CPP_Gate* gate_infolist = (self.info - self.location)
+        cdef list dictionary = Gate.partial_data(self)
+        dictionary.append(self.kind)
+        dictionary.append([(<Gate>o).location if (gate_infolist[(<Gate>o).location].flags & FLAG_MARK) else -1 for o in self.outs])
+        dictionary.append(self.init)
+        return dictionary
+
+    cdef void clone(self, list dictionary, unordered_map[int, int]& pseudo):
+        cdef int index, source
+        self.custom_name = dictionary[CUSTOM_NAME]
+        if not self.setup(dictionary[MACRO_KIND]):
+            raise ValueError(f"unknown macro kind {dictionary[MACRO_KIND]!r}")
+        self.outs = [self.gate_verse[pseudo[loc]] for loc in dictionary[MACRO_OUTS] if loc != -1]
+        if len(dictionary) > MACRO_INIT:
+            self.init = dictionary[MACRO_INIT]
+        for index, source in enumerate(dictionary[SOURCES]):
+            if source != -1:
+                self.connect(pseudo[source], index)
+        self.sync_core()
 
 cdef class Probe(Gate):
     pass

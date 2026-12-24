@@ -1,0 +1,199 @@
+# Failed paths: do not retry without new evidence
+
+Ideas that were measured and did not pay off. Check here before starting any speed work.
+
+Speedups are relative to the engine as it was (above 1.00x is faster). December 2026 tests: Ryzen 7 9700X, one pinned core, interleaved repeats, scratch builds; the engine was not changed. Scripts and raw data were not kept (deleted 2026-12-19); the numbers here are the record.
+
+## Gate ordering (2026-12-16)
+
+| Idea | Result | Why it failed |
+|---|---|---|
+| RCM order, `propagate` | 0.60-1.06x | Ignores the order in which waves visit gates |
+| DFS order, `propagate` | 0.88-1.11x | Small wins on arithmetic circuits, losses on control logic |
+| DFS reverse postorder, `propagate` | 0.67-1.11x | Same |
+| Simulated annealing on jump distance (1-10 min per circuit) | 0.80-1.14x, usually slower | It improved the score, not the runtime |
+| Other orders for `sweep` | At most 1.07x over the current DFS, except vga_lcd (up to 1.21x) | DFS is already close to the best order found |
+| Order learned from a short activity run | 1.05-1.25x alone, **0.95-1.04x on top of prefetch** | Prefetch already removes the same waits |
+| ML ordering | Not tried | The learned order above already shows there is almost nothing left to win |
+
+**Reopen only if** you have real netlists well past 500k gates. Past L3 (copies of real circuits, 1.4-1.8M gates) the learned order still gave 1.15-1.8x on top of prefetch. It needs activity data, which breaks the rule that `optimize()` runs no simulation.
+
+**Update 2026-12-23:** plain first-reached BFS (not topological) had not been tried. It is 1.16x faster than the current order for `propagate` over 50k gates and even below that (`Research_Notes.md` 3b+++).
+
+## Priority-key topological orders (2026-12-19)
+
+Kahn's algorithm with a priority key for the next ready gate, compared with the current `optimize()` (BFS for prop, DFS for sweep). Details: `Benchmark/9700X.md`, "Propagate: where the remaining time goes".
+
+| Key | Result | Why it failed |
+|---|---|---|
+| File position (netlist line) | Worse almost everywhere, prop up to 1.5x slower | The netlist order has no relation to wave order |
+| Level (longest path) | Prop 1.004x geomean (vga_lcd 1.15x, others down to 0.94x); sweep 1.3-2x slower on c6288 and div | Ties BFS on prop; breaks sweep's depth-first locality |
+| Chain (follow single fan-out, then lowest level) | Worse than BFS on sequential prop; best only on div | No single order wins on every circuit |
+
+Ordering headroom for prop: 1.00-1.08x at most on circuits that fit in L2. Misses come from sparse activity, not layout.
+
+## Prefetch variants (2026-12-16)
+
+The version that works: rolling look-ahead 16/8/4 in `propagate`, only when more than 16 gates are queued. 1.19x average on 8 real circuits. Not merged yet.
+
+| Idea | Average, real circuits | Why it failed |
+|---|---|---|
+| Prefetch the whole wave first | 0.85x | Likely: large waves overflow L1, plus extra passes over the wave |
+| Blocks of 32 gates | 1.01x | Likely: the extra passes cancel the gain |
+| Remove the "more than 16" check | 1.14x (worse than 1.19x) | On large circuits, small waves hold under 1% of the gate visits |
+| Prefetch a list when its gate is queued | 0.98x | Likely: extra work on every edge |
+| Prefetch up to 8 targets per gate | Worse than first target only, on all 6 circuits | Likely: extra loop and branches |
+| `sweep`: look ahead for marked gates | About 0.8x on most optimized circuits | Likely: a check on every scanned gate |
+| `sweep`: prefetch while processing an active gate | 0.93-1.30x | Helps b17, b19 and des_perf, where `propagate` with prefetch is still faster; hurts c6288 |
+
+Prefetch can also lose up to 12% on optimized, very regular synthetic circuits. Keep it behind a switch.
+
+## Predicting cascading from the netlist (2026-12-16)
+
+Predictor: the number of different arrival times at each gate's inputs. 60 circuits.
+
+| How the engine is chosen | Average loss, random inputs / one input toggled | Worst case |
+|---|---|---|
+| Netlist predictor | 12% / 25% | 11x slower |
+| **Time both engines on 8 vectors (use this)** | **1.0% / 0.8%** | **1.37x slower** |
+
+The netlist shows where cascading can happen, not whether the inputs trigger it. On `div` the best engine flips with the input pattern.
+
+## Older failures (October 2026)
+
+| Idea | Result | Source |
+|---|---|---|
+| Place gates by depth, then fan-out | No effect on `propagate`; `sweep` 2x slower on c6288 | `Benchmark/9700X.md`, fan-out loop mispredictions |
+| Pad fan-out lists to even length | Slower on b15 in every form | same |
+| Flatten each wave into one edge list | 0.90x average | same |
+| Split each wave by fan-out | 1.10x average, 2.0x on c6288, but 3-9% slower on regular designs; not adopted | same |
+| Index edges instead of pointers | 13-14% slower | `Benchmark/9700X.md` |
+| Level or index sort keys, grouping rules, islands, stored-profile order (`sweep`) | Worse, neutral or mixed | git history of `Design_Notes.md`, section 3 |
+
+## Sweep bitmap variants (2026-12-19)
+
+Variants of the bitmap sweep that lost against the plain one (`Benchmark/9700X.md`, sweep bitmap section):
+
+| Idea | Result |
+|---|---|
+| Re-read the bitmap word from memory each step | c6288 0.70x (store-forwarding chain) |
+| Branchless same-word store; sliding 64-gate window; 8/32/64-gate block flags | Worse, or still lose on dense inputs |
+| "Warp": step through a word bit by bit instead of `ctz` | Worse everywhere (b17 1.07x against 1.32x) |
+| Linear loop with a bitmap probe every 16 sweeps | Worse on busy inputs |
+| Mid-sweep bail-out to linear on local density | Local density misleads (b17); always starting with the bitmap costs dense circuits 0.84-0.87x |
+| Two-level summary bitmap | Best on big sparse combinational (div, bar), costs sequential (b17 1.20x against 1.29-1.38x) |
+| Density threshold 0.15 or 0.20 instead of 0.30 | No gain; 0.15 costs des_perf sparse 8% |
+
+## SCC / Tarjan layout (closed 2026-12-22)
+
+The October and December "SCC layout" was faster, but not because of SCC. Separated into parts, the gain comes from cutting the loop inside each latch and from the depth-first order. SCC itself adds nothing.
+
+| Test (linear sweep, sequential circuits) | Result | Meaning |
+|---|---|---|
+| Latch-pair cut + Tarjan (the December layout) against latch-pair cut + plain DFS | 1.15x and 1.15x over prop | Tarjan only supplied a DFS order |
+| Largest SCC left after the latch cut | 2 gates | Nothing left for SCC to find |
+| Kahn + SCC, no latch cut | 0.98-1.00x over today's sweep | SCC alone gives no gain |
+| Few-breaks loop cuts with SCC and without | 1.28x both | Stripping already finds the loops |
+| Repeating SCC after every cut | Over 15 s on b18 | Too slow |
+
+Why it cannot help: SCC says which gates are on loops together, not where to cut them. In a synchronous circuit most of the logic is one big component through the flops.
+
+Replaced by the arrival order (`Sweep_Methods.md` section 12). **Reopen only if** the order inside a component stops mattering, or loops have to be evaluated as separate blocks.
+
+Data: `scratch/2026-12-22-december-ablation/`, `scratch/2026-12-22-latch-cut-layout/`, `scratch/2026-12-22-activity-order/` (local, not in git; since the 2026-12-22 cleanup in `scratch/archive-2026-12-22.tar.xz`).
+
+## Other sweep-order ideas (2026-12-22)
+
+Relative to today's sweep, 48 sequential circuits, unless noted.
+
+| Idea | Result | Why it failed |
+|---|---|---|
+| Activity score as sort priority | About 1.01x | Adds nothing over a plain DFS order |
+| Clock placed first | 0.95-1.00x | Loses the whole gain of the loop cuts |
+| Cutting random gates | 1.10-1.11x, against 1.29x | More backward connections |
+| Buckets instead of a priority queue | 1.25x, against 1.29x | About 4x faster to pick cuts, but its tie order picks worse ones |
+| Holding internal (ripple) clocks last as well | Big ripple counters 1.15x, against 1.90x | Only the input clock should be last |
+| Cutting at IC names or `FLAG_BOUNDARY` | Banned (author) | Depends on names, not wiring |
+
+## Levelized event queue (2026-12-22)
+
+One bucket per level, lowest level first. Same evaluations as the bitmap sweep, but 0.88x of its speed on sequential and 0.94x on combinational circuits even with the best variant per row. Better than today's sweep on sequential circuits (1.40x), so it is a fair baseline, not a replacement. Details: `Sweep_Methods.md` section 10. **Reopen only if** the bitmap is ruled out.
+
+## Linear sweep and density switch (2026-12-23)
+
+The bitmap was chosen as the only sweep (`Sweep_Methods.md` section 11; 156 circuits, same order and handoff for all).
+
+| Test | Result | Meaning |
+|---|---|---|
+| Linear walk as the only sweep | 0.88x of the bitmap, 0.23x at worst | Scans idle gates |
+| 30% density switch | 0.98x of the bitmap overall; 1.10x on real sequential circuits over 50k gates | Not worth a second walk |
+| Every clock reader first in the order | Right answers, but slower on GLS flops (0.77x against 0.83x of `propagate()`, generated circuits) | Only clock readers inside a latch pair need it |
+
+**Reopen the switch only if** real sequential circuits over 50k gates become the main use.
+
+## Sorting all gates by arrival time (2026-12-23)
+
+A tie with the depth-first topological order (0.99x on 78 real circuits, two runs); stacking loop gates adds nothing. Details: `Sweep_Methods.md`, section 13. **Reopen only if** `optimize()` may try two orders per circuit and keep the faster one (1.027x), or to use arrival times for finding loops, which works.
+
+## Loop detection: what not to do (2026-12-23)
+
+Loop detection itself works (`Sweep_Methods.md` sections 15, 16 and 18). These parts do not:
+
+| Idea | Result | Why |
+|---|---|---|
+| Exact number of loops as a working number | Finished on 11 of 40 real circuits; b02 (112 gates) has 21,116 loops | Grows explosively. Use the number of cuts |
+| Number of cuts to predict the sweeps | Rank correlation 0.3 on real circuits, 0.01 on generated ones | k is up to 39,685, real circuits need 2 to 5 sweeps |
+| "More than 2^k + 1 sweeps proves oscillation" with leftovers in the order found | 212 of 7.6 million runs went over the limit | The start order is part of the state. It holds in list order |
+| Repeated-state test that ignores the start order | 14 settling runs of 7.6 million called oscillating | Same reason |
+| Marked edges (reader reached before writer) taken as loops | 42% are not in a loop | Paths that meet again also mark; check that the signal comes back |
+| Stacking the gates of a loop together | 1.00x | They are already close, and big knots cannot be stacked |
+
+**Reopen the exact count only if** a small circuit has to be explained to a user.
+
+## Fitting the timed mode's delays to a cell library (2026-12-23)
+
+`type + inputs + fan-out` fitted to GSCLib 3.0 (180 nm), then compared with the library's own tables on 34 netlists. No wires; the reference calculation is ours, not OpenSTA.
+
+| | Today's numbers | Fitted numbers | One line per library cell |
+|---|---|---|---|
+| Single gate, mean error (fan-out 1-8) | 15% | 4% | not measured |
+| Critical path against the library, spread over circuits | 40% | 41% | 18% |
+| Later of two inputs named correctly | 91.6% | 91.0% | 97.9% |
+
+The error comes from splitting AOI/OAI/MX/adder cells into several gates and from ignoring drive strength, not from the numbers.
+
+The fitted numbers are in `reactor/Circuit.pyx` since 2026-12-23 (the user's decision: real units and better single gates), with NOR refitted to avoid a negative base. This does not change the path result above.
+
+**Reopen only if** gates keep their library cell name, so each cell and drive strength can have its own delay line.
+
+## No memoization (branch `nomemo`, September and October 2026; measured 2026-12-24)
+Gates re-read all inputs instead of keeping a per-edge memo and a running count. Time against the engine just before it (10 circuits, geometric mean): first version `propagate` 1.21x, sweep 1.25x; second version, which evaluates each gate once per wave when its turn comes, 1.18x and 1.09x. The second version did beat the memo on c6288 (0.92x, sweep 0.84x) and in the sweep on c880, c7552 and voter (0.90-0.95x), but was 1.63x slower on b17. Today's engine: 0.63x and 0.80x. **Still open:** evaluating once per wave while keeping the memo. Data: `scratch/2026-12-24-nomemo/`.
+
+## Measurement traps
+
+1. **Compare with the cheap fix first.** The learned order looked like a 1.24x win until prefetch was the baseline.
+2. **Jump distance is a misleading score.** Rank correlation with runtime was -0.11 to 0.54. A simulated L2 cache gave 0.71 to 1.00.
+3. **`cache_test.py` chains cannot show prefetch.** Only one gate is active per wave. Its optimized trees and fan-out circuits are also tidier than real ones.
+4. **Time the same order twice in every run.** Large circuits varied by up to 5%, and unoptimized synthetic circuits at 1M gates by up to 36%.
+5. **EPFL MtM circuits are random functions**, not real designs. Do not base decisions on them.
+6. **Test both busy and quiet inputs.** The best engine can change.
+7. **Hold reset off in sequential benchmarks.** With a random reset, designs sit in reset about half the time. That made the bitmap sweep look 1.6x faster than prop on b14 (0.94x with reset held off). Check reset polarity in the netlist: aes_core `rst` and vga_lcd `rst_i` are active-low.
+
+8. **Check that a setting is really set.** The switch comparison of 2026-12-22 ran with a density limit of 0, so it never applied its rule. Record how often each path was taken.
+
+9. **A repeated state must include everything the next step uses**, also the order of a queue (2026-12-23). A test that left it out looked right and was wrong a few times per million.
+10. **Delete the generated C++ and `.so` files before rebuilding a copied engine.** Copying resets the file times, so the build silently kept the old code (2026-12-23).
+
+## Evaluating groups of gates as a block (2026-12-23)
+
+The way ESSENT and LECSIM do it: one active bit per group, all gates of the group evaluated by reading their inputs. 0.66-0.78x of the bitmap sweep, slower on most rows. Placing latch gates last (ESSENT's register order): 0.99x. Table in `Sweep_Methods.md` section 19, with the variant that does work (truth tables).
+
+**Reopen only if** the engine generates compiled code.
+
+## Not settled
+
+- `Benchmark/9700X.md` sequential numbers from before 2026-12-19 were measured with random reset and have not been rerun. The harness itself is fixed (`tests/src/reset_hold.py`).
+- `propagate` and sweep power up differently on 11 OpenCores circuits (flops that reset does not cover).
+- Multi-clock circuits must be run with `verify_state.py --all-clocks` before comparing methods; otherwise a clock edge can share a step with its data.
+- All December results come from one CPU.
+- Prefetch has not been tested with macro flip-flops or the integrity suite.

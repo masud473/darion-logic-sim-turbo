@@ -8,12 +8,14 @@ import os
 import orjson
 import asyncio
 from libcpp.deque cimport deque
-from Gates cimport Gate, Variable, Profile, Task, vector, CPP_Gate
+from Gates cimport Gate, Variable, MacroGate, MacroCore, Profile, Task, vector, CPP_Gate, HitList, pack_gate
+from libc.stdlib cimport malloc, free
+from Gates import MACRO_KINDS, macro_map
 from Const cimport *
 from IC cimport IC
-from Store cimport get, decode
+from Store cimport get, decode, namelist
 from cpython.list cimport PyList_GET_SIZE, PyList_GET_ITEM
-from libc.stdint cimport uint8_t, int8_t, uintptr_t, uint64_t
+from libc.stdint cimport uint8_t, int8_t, uint32_t, uintptr_t, uint64_t
 from libc.string cimport memset
 from libcpp.unordered_map cimport unordered_map
 from libcpp.vector cimport vector
@@ -32,23 +34,31 @@ cdef class Circuit:
     def __cinit__(self):
         self.hidden = 0 # the oscillation breaking system
         self.eval_count = 0 # just a metric for evaluating speed
+        self.edge_block = NULL
         self.gate_infolist.reserve(500_000)# the cpp_gate list consisting of every single gate's info in c++
         self.gate_clocks.reserve(500_000)
         self.gate_verse = [] # the gate list in python
         self.runner = None        # asyncio.Task for FLIPFLOP drain loop
+        self.wave_multiplier = 2  # default 2V
+        self.wave_offset = 0
         self.Global_Clock = 0
         self.queue.resize(2)
         self.queue[0].resize(LIMIT)
         self.queue[1].resize(LIMIT)
-        cdef unsigned int g_delay[12]
-        cdef unsigned int fi_delay[12]
-        cdef unsigned int fo_delay[12]
+        cdef unsigned int g_delay[13]
+        cdef unsigned int fi_delay[13]
+        cdef unsigned int fo_delay[13]
         
-        g_delay[:] =  [1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0]
-        fi_delay[:] = [1, 1, 1, 1, 2, 2, 0, 0, 0, 0, 0, 0]
-        fo_delay[:] = [1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0]
+        # Gate delays in picoseconds (1 tick = 1 ps): delay = g + fi * inputs + fo * fan-out.
+        # Fitted to the GSCLib 3.0 tables (180 nm, typical): mean of rise and fall, 8.2 fF per reader, 59 ps input slope, fan-out 1 to 8.
+        # Not in the library, so assumed: AND above 2 inputs (NAND's slope), XOR above 2 inputs, XNOR (same as XOR), IC pins (12 ps per reader).
+        # Index:      0(AND), 1(NAND), 2(OR), 3(NOR), 4(XOR), 5(XNOR), 6(BUF), 7(NOT), 8(PIN_IN), 9(VAR), 10(PIN_OUT), 11(IC), 12(MACRO)
+        # A macro gate runs its core at the time its input changed (delay 0); the outputs it writes carry their own delay.
+        g_delay[:] =  [45,    23,      25,    0,      1,      1,       52,     21,     0,         0,      0,           0,      0]
+        fi_delay[:] = [4,     4,       16,    19,     30,     30,      0,      0,      0,         0,      0,           0,      0]
+        fo_delay[:] = [12,    12,      12,    12,     14,     14,      6,      12,     12,        0,      12,          0,      0]
         
-        for i in range(12):
+        for i in range(TOTAL):
             self.Global_delay[i] = g_delay[i]
             self.FanIn_delay[i] = fi_delay[i]
             self.FanOut_delay[i] = fo_delay[i]
@@ -66,7 +76,10 @@ cdef class Circuit:
     def __repr__(self):
         return 'Circuit'
     def __dealloc__(self):
-        pass  # asyncio task is cancelled automatically when the event loop closes
+        # asyncio task is cancelled automatically when the event loop closes; packed lists never free their slice,
+        # so the block can go before the gate vector
+        free(self.edge_block)
+        self.edge_block = NULL
     @property
     def infolist_size(self):
         return self.gate_infolist.size()
@@ -92,6 +105,24 @@ cdef class Circuit:
         return self.objlist[code[0]][code[1]]
     def set_mode(self, int mode):
         set_MODE(mode)
+
+    cpdef void set_wave_mode(self, str mode="sequential"):
+        """
+        Configure zero-delay wavefront oscillation cutoff budget:
+        - 'combinational' or 'dag': |V| + 1 (exact tight Dirichlet Pigeonhole bound for DAGs)
+        - 'sequential' (default): 2|V| (upper heuristic bound allowing 2-phase latch/feedback stabilization)
+        """
+        if mode in ("combinational", "dag"):
+            self.wave_multiplier = 1
+            self.wave_offset = 1
+        else:
+            self.wave_multiplier = 2
+            self.wave_offset = 0
+
+    cpdef void set_wave_limit(self, int multiplier=2, int offset=0):
+        """Directly set custom wave_multiplier and wave_offset."""
+        self.wave_multiplier = multiplier
+        self.wave_offset = offset
     cpdef void delobj(self, object obj):
         '''Delete object from objlist and mutate info id for removal'''
         cdef CPP_Gate* gate_info=self.gate_infolist.data()
@@ -153,12 +184,12 @@ cdef class Circuit:
         result = []
         for i in range(n):
             info = &gate_infolist[i]
-            if info.hitlist.size() > 0:
+            if info.hitlist.size > 0:
                 result.append((
                     i,                                      # gate index in gate_infolist
-                    <Py_ssize_t>info.hitlist.data(),        # actual C++ heap addr of buffer
-                    <int>info.hitlist.size(),               # number of Profile entries
-                    <int>info.hitlist.capacity(),           # allocated capacity
+                    <Py_ssize_t>info.hitlist.begin(),        # actual C++ heap addr of buffer
+                    <int>info.hitlist.size,               # number of Profile entries
+                    abs(<int>info.hitlist.capacity),     # slots behind the list (negative = a slice of the packed block)
                 ))
         return result
 
@@ -216,7 +247,11 @@ cdef class Circuit:
             info.flags = (info.flags&~FLAG_VALUE)|value
             info.output = value if MODE != DESIGN else UNKNOWN
             self.queue[0][0] = info
-            if MODE!=COMPILE:
+            if MODE == PRIORITY:
+                self.gate_clocks[target] = self.Global_Clock
+                self.time_queue.push(Task(target, self.Global_Clock))
+                self.drain_timed_queue()
+            elif MODE != COMPILE:
                 self.propagate(1)
             else:
                 self.sweep(1)
@@ -225,13 +260,16 @@ cdef class Circuit:
         self.clocks_enabled = enable
         cdef CPP_Gate* gate_info
         cdef Gate gate
+        cdef unsigned int start_delay
         if enable:
             for gate in self.objlist[VARIABLE_ID]:
                 if gate is not None:
                     gate_info = &self.gate_infolist[gate.location]
                     if gate_info.inputlimit == INFINITE:
                         gate_info.flags |= FLAG_SCHEDULED
-                        self.time_queue.push(Task(gate.location, self.Global_Clock + gate.delay_book[PRIMARY], gate.location))
+                        start_delay = gate.delay_book[PRIMARY] if len(gate.delay_book) > PRIMARY else gate.delay_book[0]
+                        self.gate_clocks[gate.location] = self.Global_Clock + start_delay
+                        self.time_queue.push(Task(gate.location, self.Global_Clock + start_delay))
             if self.runner is None or self.runner.done():
                 self.runner = asyncio.create_task(self.task_manager())
         else:
@@ -289,7 +327,13 @@ cdef class Circuit:
                     self.queue[0][end_point] = info
                     end_point += 1
             if end_point > 0:
-                if MODE == COMPILE:
+                if MODE == PRIORITY:
+                    for j in range(end_point):
+                        target = <int>(self.queue[0][j] - self.gate_infolist.data())
+                        self.gate_clocks[target] = self.Global_Clock
+                        self.time_queue.push(Task(target, self.Global_Clock))
+                    self.drain_timed_queue()
+                elif MODE == COMPILE:
                     self.sweep(end_point)
                 else:
                     self.propagate(end_point)
@@ -322,11 +366,11 @@ cdef class Circuit:
         one that stays are cut. Returns them as (target, source, input index): keep the list, reveal() needs it.'''
         cdef Gate pin, source
         cdef CPP_Gate* gate_infolist = self.gate_infolist.data()
-        cdef vector[Profile]* targets
+        cdef HitList* targets
         cdef list cut = []   # (target, source, input index)
         cdef list inputs, outputs
         cdef int index, loc
-        cdef int k
+        cdef uint32_t k
         for gate in gatelist:   # mark first: a deleted gate has a negative type
             self.delobj(gate)
         for gate in gatelist:
@@ -342,10 +386,10 @@ cdef class Circuit:
             # wires going out to a gate that stays
             for pin in outputs:
                 targets = &pin.info.hitlist
-                for k in range(<int>targets.size()):
-                    if targets[0][k].target.type >= 0:
-                        loc = targets[0][k].target - gate_infolist
-                        cut.append((self.gate_verse[loc], pin, targets[0][k].index))
+                for k in range(targets.size):
+                    if targets.data[k].target.type >= 0:
+                        loc = targets.data[k].target - gate_infolist
+                        cut.append((self.gate_verse[loc], pin, targets.data[k].index))
         for pin, index in wires:
             loc = pin._sources[index] if pin.id >= 0 and pin.id != VARIABLE_ID else -1
             if loc != -1 and gate_infolist[loc].type >= 0:   # else it is cut already, or in the list
@@ -598,8 +642,8 @@ cdef class Circuit:
 
                 # Targets from info.hitlist — repr() only, no colors in auxiliary columns.
                 tgt = []
-                profile = info.hitlist.data()
-                end = profile + info.hitlist.size()
+                profile = info.hitlist.begin()
+                end = info.hitlist.end()
                 while profile < end:
                     tgt.append(repr(<Gate>PyList_GET_ITEM(self.gate_verse, profile.target - self.gate_infolist.data())))
                     profile += 1
@@ -664,146 +708,8 @@ cdef class Circuit:
             self.gate_clocks.pop_back()
             n-=1
 
-    # cpdef void optimize(self):
-
-    #     if self.gate_infolist.empty():
-    #         return
-            
-    #     self.copydata.clear()
-    #     cdef int i=0, pos=0, n, source
-    #     cdef vector[int] hash_map, source_ptr, hidden, visited, stack, serial
-    #     cdef Profile* profile
-    #     cdef Profile* end
-    #     cdef CPP_Gate* info
-    #     cdef vector[CPP_Gate] new_gate_infolist
-    #     cdef CPP_Gate* gate_infolist = self.gate_infolist.data()
-    #     cdef Gate gate
-        
-    #     n = self.gate_infolist.size()
-    #     visited.resize(n, 0)
-    #     hash_map.resize(n, 0)
-    #     source_ptr.resize(n, 0) # tally the source to find the next source as a replacement of recursion 
-    #     serial.resize(n, 0)   # this helps to serially store data mostly for hitlist, if i only use hashmap it gets destroyed at big circuits. 
-        
-    #     cdef int active_gates = n
-
-    #     for i in range(n):
-    #         info = &gate_infolist[i]
-    #         if info.type < 0:
-    #             active_gates -= 1
-    #             hidden.push_back(i)
-    #             continue
-                
-    #         if info.hitlist.empty() and not visited[i]:
-    #             stack.push_back(i)
-    #             visited[i] = 1 # Mark root visited instantly to prevent loopback
-                
-    #             while not stack.empty():
-    #                 node = stack.back()
-    #                 info = &gate_infolist[node]
-    #                 gate = <Gate>PyList_GET_ITEM(self.gate_verse, node)
-                    
-    #                 if source_ptr[node] == info.inputlimit:
-    #                     stack.pop_back()
-    #                     hash_map[node] = pos
-    #                     serial[pos] = node  # Log sequential evaluation order
-    #                     pos += 1
-    #                 else:
-    #                     source = gate._sources[source_ptr[node]]
-    #                     if source > -1 and not visited[source]:
-    #                         stack.push_back(source)
-    #                         visited[source] = 1
-    #                     source_ptr[node] += 1
-                        
-    #     # ---------------------------------------------------------
-    #     # PASS 2: Catch Floating Leftovers
-    #     # ---------------------------------------------------------
-    #     for i in range(n):
-    #         info = &gate_infolist[i]
-    #         if info.type < 0 or visited[i]:
-    #             continue
-                
-    #         stack.push_back(i)
-    #         visited[i] = 1
-            
-    #         while not stack.empty():
-    #             node = stack.back()
-    #             info = &gate_infolist[node]
-    #             gate = <Gate>PyList_GET_ITEM(self.gate_verse, node)
-                
-    #             if source_ptr[node] == info.inputlimit:
-    #                 stack.pop_back()
-    #                 hash_map[node] = pos
-    #                 serial[pos] = node
-    #                 pos += 1
-    #             else:
-    #                 source = gate._sources[source_ptr[node]]
-    #                 if source > -1 and not visited[source]:
-    #                     stack.push_back(source)
-    #                     visited[source] = 1
-    #                 source_ptr[node] += 1
-
-    #     # ---------------------------------------------------------
-    #     # PASS 3: Append Hidden Gates
-    #     # ---------------------------------------------------------
-    #     for i in hidden:
-    #         hash_map[i] = pos
-    #         serial[pos] = i
-    #         pos += 1
-            
-    #     if pos != n:
-    #         print('Error Occured')
-    #         return
-            
-    #     # ---------------------------------------------------------
-    #     # PASS 4: Contiguous Heap Allocation Mapping
-    #     # ---------------------------------------------------------
-    #     new_gate_infolist.resize(n)
-    #     cdef int old_pos
-        
-    #     for i in range(n):
-    #         old_pos = serial[i]
-    #         # Triggers C++ copy assignment in perfect topological order.
-    #         # Forces the memory allocator to place hitlist arrays physically adjacent.
-    #         new_gate_infolist[i] = gate_infolist[old_pos]
-            
-    #         profile = new_gate_infolist[i].hitlist.data()
-    #         end = profile + new_gate_infolist[i].hitlist.size()
-            
-    #         while profile < end:
-    #             # Update the target location using hash map
-    #             profile.target = hash_map[profile.target]
-    #             profile += 1
-                
-    #         if new_gate_infolist[i].hitlist.size() > 3:
-    #             sort(new_gate_infolist[i].hitlist.begin(), new_gate_infolist[i].hitlist.end())
-                
-    #     self.gate_infolist.swap(new_gate_infolist)
-        
-    #     # ---------------------------------------------------------
-    #     # PASS 5: Python Gate Verse Syncing
-    #     # ---------------------------------------------------------
-    #     cdef list new_gate_verse = [None for _ in range(n)]
-    #     cdef list sources
-    #     cdef int new_pos
-        
-    #     for i in range(n):
-    #         gate = <Gate>PyList_GET_ITEM(self.gate_verse, i)
-    #         new_pos = hash_map[i]
-    #         gate.location = new_pos
-    #         sources = gate._sources
-            
-    #         for index in range(len(sources)):
-    #             if sources[index] != -1:
-    #                 # Update the source location
-    #                 sources[index] = hash_map[sources[index]]
-                    
-    #         new_gate_verse[new_pos] = gate
-            
-    #     self.gate_verse[:] = new_gate_verse
-
     cdef void _topological_sort(self, bint is_bfs):
-        '''Pure BFS or DFS topological sort'''
+        '''Topological sort. is_bfs selects BFS or DFS for the acyclic part; gates left in feedback loops are always ordered BFS'''
         if self.gate_infolist.empty():
             return
         self.visual_queue_clear()
@@ -812,7 +718,7 @@ cdef class Circuit:
         cdef vector[int] hash_map,in_degree,hidden,serial
         cdef Profile* profile 
         cdef Profile *end
-        cdef int degree=0,index=0,active_gates=0
+        cdef int index=0,active_gates=0
         cdef Py_ssize_t target_idx
         cdef CPP_Gate* info
         cdef vector[CPP_Gate] new_gate_infolist
@@ -831,12 +737,13 @@ cdef class Circuit:
                 active_gates-=1
                 hidden.push_back(i)
                 continue
-            profile=info.hitlist.data()
-            end=profile+info.hitlist.size()
+            profile=info.hitlist.begin()
+            end=info.hitlist.end()
             while profile<end:
                 '''count of how many gates point to the target gate'''
-                target_idx = profile.target - gate_infolist
-                in_degree[target_idx]+=1
+                if not (profile.target.flags & FLAG_BOUNDARY):
+                    target_idx = profile.target - gate_infolist
+                    in_degree[target_idx]+=1
                 profile+=1
         i=0
         for index in range(n):
@@ -858,28 +765,30 @@ cdef class Circuit:
                 hash_map[node]=j
                 serial[j]=node
                 j+=1
-                profile=info.hitlist.data()
-                end=profile+info.hitlist.size()
+                profile=info.hitlist.begin()
+                end=info.hitlist.end()
                 while profile<end:
                     '''if the target's dependencies are already in to the list push it to the list now'''
-                    target_loc = profile.target - gate_infolist
-                    if in_degree[target_loc]>0:
-                        in_degree[target_loc]-=1
-                        if in_degree[target_loc]==0:
-                            queue.push_back(target_loc)
+                    if not (profile.target.flags & FLAG_BOUNDARY):
+                        target_loc = profile.target - gate_infolist
+                        if in_degree[target_loc]>0:
+                            in_degree[target_loc]-=1
+                            if in_degree[target_loc]==0:
+                                queue.push_back(target_loc)
                     profile+=1
                     
         cdef int k=0
         while j<active_gates:
             for k in range(i,j):
                 info=&gate_infolist[serial[k]]
-                profile=info.hitlist.data()
-                end=profile+info.hitlist.size()
+                profile=info.hitlist.begin()
+                end=info.hitlist.end()
                 while profile<end:
                     '''count of how many gates point to the target gate'''
-                    target_idx = profile.target - gate_infolist
-                    if in_degree[target_idx]>0:
-                        backup.push_back(target_idx)                    
+                    if not (profile.target.flags & FLAG_BOUNDARY):
+                        target_idx = profile.target - gate_infolist
+                        if in_degree[target_idx]>0:
+                            backup.push_back(target_idx)                    
                     profile+=1
             i=j
             if backup.empty():break
@@ -890,25 +799,23 @@ cdef class Circuit:
                     queue.push_back(node)
                     in_degree[node]=0
                     while not queue.empty():
-                        if is_bfs:
-                            node=queue.front()
-                            queue.pop_front()
-                        else:
-                            node=queue.back()
-                            queue.pop_back()
+                        # leftover (feedback) gates: always BFS, keeps cyclic groups contiguous
+                        node=queue.front()
+                        queue.pop_front()
                         info=&gate_infolist[node]
                         hash_map[node]=j
                         serial[j]=node
                         j+=1
-                        profile=info.hitlist.data()
-                        end=profile+info.hitlist.size()
+                        profile=info.hitlist.begin()
+                        end=info.hitlist.end()
                         while profile<end:
                             '''if the target's dependencies are already in to the list push it to the list now'''
-                            target_loc2 = profile.target - gate_infolist
-                            if in_degree[target_loc2]>0:
-                                in_degree[target_loc2]-=1
-                                if in_degree[target_loc2]==0:
-                                    queue.push_back(target_loc2)
+                            if not (profile.target.flags & FLAG_BOUNDARY):
+                                target_loc2 = profile.target - gate_infolist
+                                if in_degree[target_loc2]>0:
+                                    in_degree[target_loc2]-=1
+                                    if in_degree[target_loc2]==0:
+                                        queue.push_back(target_loc2)
                             profile+=1
                         
                
@@ -923,25 +830,23 @@ cdef class Circuit:
                     queue.push_back(node)
                     in_degree[node]=0
                     while not queue.empty():
-                        if is_bfs:
-                            node=queue.front()
-                            queue.pop_front()
-                        else:
-                            node=queue.back()
-                            queue.pop_back()
+                        # leftover (feedback) gates: always BFS, keeps cyclic groups contiguous
+                        node=queue.front()
+                        queue.pop_front()
                         info=&gate_infolist[node]
                         hash_map[node]=j
                         serial[j]=node
                         j+=1
-                        profile=info.hitlist.data()
-                        end=profile+info.hitlist.size()
+                        profile=info.hitlist.begin()
+                        end=info.hitlist.end()
                         while profile<end:
                             '''if the target's dependencies are already in to the list push it to the list now'''
-                            target_loc2 = profile.target - gate_infolist
-                            if in_degree[target_loc2]>0:
-                                in_degree[target_loc2]-=1
-                                if in_degree[target_loc2]==0:
-                                    queue.push_back(target_loc2)
+                            if not (profile.target.flags & FLAG_BOUNDARY):
+                                target_loc2 = profile.target - gate_infolist
+                                if in_degree[target_loc2]>0:
+                                    in_degree[target_loc2]-=1
+                                    if in_degree[target_loc2]==0:
+                                        queue.push_back(target_loc2)
                             profile+=1
         
         # i is location of each hidden gate, it will be pushed to the end of queue
@@ -949,22 +854,35 @@ cdef class Circuit:
             hash_map[i]=j
             serial[j]=i
             j+=1
-        # create new info_list
+        # create new info_list: copy the gates in the new order and pack every gate's edges into one new block in
+        # that order (packed hitlists), so a wave walks the edges in memory order with no allocator gaps between lists
+        cdef size_t total_edges = 0
+        for i in range(n):
+            total_edges += gate_infolist[i].hitlist.size
+        cdef Profile* old_block = self.edge_block
+        cdef Profile* new_block = <Profile*>malloc((total_edges if total_edges else 1) * sizeof(Profile))
+        cdef Profile* cursor = new_block
         new_gate_infolist.resize(n)
         for i in range(n):
-            new_gate_infolist[i]=gate_infolist[serial[i]]
-            profile=new_gate_infolist[i].hitlist.data()
-            end=profile+new_gate_infolist[i].hitlist.size()
+            pack_gate(new_gate_infolist[i], gate_infolist[serial[i]], &cursor)
+        for i in range(n):
+            profile=new_gate_infolist[i].hitlist.begin()
+            end=new_gate_infolist[i].hitlist.end()
             while profile<end:
                 '''update the target location'''
                 old_target_loc = profile.target - gate_infolist
                 profile.target = &new_gate_infolist[hash_map[old_target_loc]]
+                profile.seed = profile.target.seed
                 profile+=1
-            if new_gate_infolist[i].hitlist.size()>1:
+            if new_gate_infolist[i].hitlist.size>1:
                 sort(new_gate_infolist[i].hitlist.begin(), new_gate_infolist[i].hitlist.end())
 
         self.gate_infolist.swap(new_gate_infolist)
+        new_gate_infolist.clear()       # the old gates: frees the lists they own; slices of the old block are not freed
+        free(old_block)
+        self.edge_block = new_block
         cdef list new_gate_verse = []
+        cdef list macros = []
         cdef Gate gate
         cdef list sources
         for i in range(n):
@@ -976,8 +894,13 @@ cdef class Circuit:
                 if sources[index] != -1:
                     '''update the source location'''
                     sources[index] = hash_map[sources[index]]
+            if gate.id == MACRO_GATE_ID or gate.id == -MACRO_GATE_ID - 1:
+                macros.append(gate)
             new_gate_verse.append(gate)
         self.gate_verse[:] = new_gate_verse
+        # the copy above does not carry a macro gate's core link (an empty hitlist); restore it and the pin locations
+        for gate in macros:
+            (<MacroGate>gate).sync_core()
 
     cpdef void optimize_dfs(self):
         '''Pure DFS topological sort (for COMPILE / sweep mode)'''
@@ -1071,11 +994,11 @@ cdef class Circuit:
         while index < size:
             gate = queue[index]
             info = &gate_infolist[gate.location]
-            profile = info.hitlist.data()
-            end = profile + info.hitlist.size()
-            '''if the gate is an input pin with a source or an output pin with a hitlist, connect it to the next gates. these are 
-            pins of internal ics that will be removed, so no more nested ics'''
-            if (info.type == IC_INPUT_PIN_ID and gate._sources[0] != -1) or (info.type == IC_OUTPUT_PIN_ID and not info.hitlist.empty()):
+            profile = info.hitlist.begin()
+            end = info.hitlist.end()
+            '''if the gate is an input pin with a source or an output pin with a source and a hitlist, connect it to the next
+            gates. these are pins of internal ics that will be removed, so no more nested ics'''
+            if (info.type == IC_INPUT_PIN_ID and gate._sources[0] != -1) or (info.type == IC_OUTPUT_PIN_ID and gate._sources[0] != -1 and not info.hitlist.empty()):
                 while profile != end:
                     target = <Gate>PyList_GET_ITEM(gate_verse, profile.target - gate_infolist)
                     target._sources[profile.index] = gate._sources[0]
@@ -1092,6 +1015,16 @@ cdef class Circuit:
                         queue.append(target)
                         size += 1
                     profile += 1
+                if info.type == MACRO_GATE_ID:
+                    # a macro gate writes its output pins directly (they have no source, so they cannot be bypassed):
+                    # keep them, repurposed as buffers so they stay internal gates of the new ic
+                    for target in (<MacroGate>gate).outs:
+                        if not (gate_infolist[target.location].flags & FLAG_MARK):
+                            if target.id == IC_OUTPUT_PIN_ID:
+                                target.retype(BUFFER_ID)
+                            gate_infolist[target.location].flags |= FLAG_MARK
+                            queue.append(target)
+                            size += 1
             index += 1
         # load pins to ic
         cdef int pins = len(inputs) + len(outputs)
@@ -1102,7 +1035,7 @@ cdef class Circuit:
         # load internal gates to ic
         for index in range(pins, size):
             gate = queue[index]
-            if gate.id >= IC_INPUT_PIN_ID:
+            if IC_INPUT_PIN_ID <= gate.id <= IC_OUTPUT_PIN_ID:
                 continue
             my_ic.addgate(gate)
         
@@ -1113,6 +1046,12 @@ cdef class Circuit:
             ]
             
         return my_ic
+
+    cpdef IC make_macro(self, str kind):
+        '''Create a macro of the given kind: an IC built from macro_map (pins around one macro gate)'''
+        if kind not in MACRO_KINDS:
+            raise ValueError(f"unknown macro kind {kind!r}")
+        return self.load_ic(macro_map(kind))
 
     cpdef void ic_pin_change(self):
         # convert variables to inputpin and probes to outputpin
@@ -1138,25 +1077,22 @@ cdef class Circuit:
 
     cpdef void transfer_info(self, Gate gate, int id):
         cdef CPP_Gate* info
-        cdef list real_source
-        cdef int length
-        if id >= IC_ID or id < 0:
+        cdef tuple old_code
+        if id >= IC_ID or id < 0 or gate.id < 0 or gate.id == IC_ID or gate.id == id:
             return
-        real_source = [source for source in gate._sources if source != -1]
-        length = len(real_source)
-        '''check for transferability'''
-        if not real_source or (length == 1 and id != VARIABLE_ID) or (length > 1 and id < BUFFER_ID):
-            if gate._sources[0] == -1:
-                self.objlist[gate.code[0]][gate.code[1]] = None # remove from old list
-                gate.id = id # set new id
-                gate.code = (id, len(self.objlist[id])) # update code
-                self.objlist[id].append(gate) # add to new list
-                # Update CPP_Gate type as well
-                info = &self.gate_infolist[gate.location] # update cpp_gate
-                info.type = id
-                gate.process() # process the gate
-                self.queue[0][0] = info
-                self.propagate(1) # propagate the changes
+        old_code = gate.code
+        if not gate.retype(id):  # rewrites type, seed/mask/invert, slots and the cached counters
+            return
+        self.objlist[old_code[0]][old_code[1]] = None # remove from old list
+        gate.code = (id, len(self.objlist[id])) # update code
+        self.objlist[id].append(gate) # add to new list
+        if id == VARIABLE_ID:
+            gate.codename = chr(ord('A') + gate.code[1] % 26) + str((gate.code[1] + 1) // 26)
+        else:
+            gate.codename = namelist[id] + '-' + str(len(self.objlist[id]))
+        info = &self.gate_infolist[gate.location]
+        self.queue[0][0] = info
+        self.propagate(1) # propagate the changes
 
     cpdef void reorder(self, object gate, int index):
         # shift the position of same types of gates in objlist
@@ -1199,7 +1135,7 @@ cdef class Circuit:
         for gate in self.objlist[IC_OUTPUT_PIN_ID]:
             if gate:
                 info = &self.gate_infolist[gate.location]
-                if info.hitlist.size() > 0:
+                if info.hitlist.size > 0:
                     raise ValueError('Output Pin has extra targets')
         '''build ic and save'''
         my_ic = self.build_ic(pin_orientations)
@@ -1214,7 +1150,9 @@ cdef class Circuit:
     cpdef object get_ic(self, str location):
         with open(location, 'rb') as file:
             crct = orjson.loads(file.read())
-        if isinstance(crct[LOCATION], list):
+        # an IC file is [name, IC_ID, location, ..., map]; a circuit file is a list of gate records and can be much shorter, so check
+        # the length before indexing (this module is compiled without bounds checks)
+        if isinstance(crct, list) and len(crct) > MAP and crct[ID] == IC_ID and isinstance(crct[LOCATION], list) and isinstance(crct[MAP], list):
             return crct
         else:
             print('Cannot Convert to IC')
@@ -1242,6 +1180,8 @@ cdef class Circuit:
     cpdef void clearcircuit(self):
         '''clear circuit/ purge every item of circuit'''
         self.gate_infolist.clear()
+        free(self.edge_block)
+        self.edge_block = NULL
         self.gate_clocks.clear()
         self.gate_verse.clear()
         for i in range(TOTAL):
@@ -1335,7 +1275,13 @@ cdef class Circuit:
                 self.queue[0][end_point] = info
                 end_point += 1
         if end_point > 0:
-            if Mod == COMPILE:
+            if Mod == PRIORITY:
+                for variable in self.objlist[VARIABLE_ID]:
+                    if variable is not None:
+                        self.gate_clocks[variable.location] = self.Global_Clock
+                        self.time_queue.push(Task(variable.location, self.Global_Clock))
+                self.drain_timed_queue()
+            elif Mod == COMPILE:
                 self.sweep(end_point)
             else:
                 self.propagate(end_point)
@@ -1351,7 +1297,12 @@ cdef class Circuit:
             self.queue[0][end_point] = info
             end_point += 1
         if end_point > 0:
-            if MODE == COMPILE:
+            if MODE == PRIORITY:
+                for variable in varlist:
+                    self.gate_clocks[variable] = self.Global_Clock
+                    self.time_queue.push(Task(variable, self.Global_Clock))
+                self.drain_timed_queue()
+            elif MODE == COMPILE:
                 self.sweep(end_point)
             else:
                 self.propagate(end_point)
@@ -1385,11 +1336,13 @@ cdef class Circuit:
         cdef int origin = task.gate_loc
         cdef Profile* profile
         cdef Profile* end
-        cdef uint8_t target_output
+        cdef uint8_t target_output, new_output, curr_logic
         cdef unsigned int next_time, calc_time
         cdef int target_loc
         cdef CPP_Gate* self_info
         cdef CPP_Gate* target
+        cdef MacroCore* m
+        cdef int k
 
         cdef CPP_Gate* gate_infolist = self.gate_infolist.data()
         cdef unsigned int* gate_clocks = self.gate_clocks.data()
@@ -1403,7 +1356,7 @@ cdef class Circuit:
                 with gil:
                     _tracer.record(<Gate>PyList_GET_ITEM(self.gate_verse, origin), self.Global_Clock)
         else:
-            if  (self_info.flags & FLAG_SCHEDULED)   and self_info.inputlimit == INFINITE:
+            if (self_info.flags & FLAG_SCHEDULED) and self_info.inputlimit == INFINITE:
                 self_info.flags ^= FLAG_VALUE
                 self_info.output = (self_info.flags & FLAG_VALUE)
                 if self.recording:
@@ -1412,32 +1365,45 @@ cdef class Circuit:
         if not (self_info.flags & FLAG_UPDATE):
             self.visual_queue.push_back(origin)
             self_info.flags |= FLAG_UPDATE
-        profile = self_info.hitlist.data()
-        end = profile + self_info.hitlist.size()
+        if unlikely(self_info.type == MACRO_GATE_ID):
+            # the core writes its output gates now; their fan-out runs after the macro's output delay
+            m = <MacroCore*><void*>self_info.hitlist.data
+            self_info.output = MACRO   # armed before the core runs (it does not touch it): any later input change differs from MACRO, so the macro is queued again
+            m.eval(gate_infolist, self_info)
+            self.eval_count += m.n_changed
+            for k in range(m.n_changed):
+                target_loc = m.changed[k]
+                target = &gate_infolist[target_loc]
+                calc_time = self.Global_Clock + self.Global_delay[target.type] + (self.FanIn_delay[target.type] * target.reserved) + (self.FanOut_delay[target.type] * target.hitlist.size)
+                gate_clocks[target_loc] = calc_time
+                self.time_queue.push(Task(target_loc, calc_time))
+            return
+        new_output = self_info.output
+        profile = self_info.hitlist.begin()
+        end = self_info.hitlist.end()    
         while profile != end:
-            while profile!=end and profile.output==self_info.output:
-                profile+=1
-            if profile ==end:break
             target = profile.target
-            target.logic += (self_info.output == target.seed) - (profile.output == target.seed)
+            curr_logic = (new_output == profile.seed)
+            target.logic += curr_logic - profile.logic
             target_output = target.output
-            if self_info.output != UNKNOWN:
+            if new_output != UNKNOWN:
                 target.evaluate()
+                self.eval_count += 1
             else:
                 target.output = UNKNOWN
             if target_output != target.output:
                 target_loc = <int>(profile.target - gate_infolist)
-                calc_time = self.Global_Clock + self.Global_delay[target.type] + (self.FanIn_delay[target.type] * target.inputlimit) + (self.FanOut_delay[target.type] * target.hitlist.size())
+                calc_time = self.Global_Clock + self.Global_delay[target.type] + (self.FanIn_delay[target.type] * target.reserved) + (self.FanOut_delay[target.type] * target.hitlist.size)
                 gate_clocks[target_loc] = calc_time
-                self.time_queue.push(Task(target_loc, calc_time, target_loc))
-            profile.output = self_info.output
+                self.time_queue.push(Task(target_loc, calc_time))
+            profile.logic = curr_logic
             profile += 1
         if self_info.inputlimit == INFINITE:
             with gil:
                 next_time = self.Global_Clock + (<Gate>PyList_GET_ITEM(self.gate_verse, origin)).delay_book[self_info.output]
             gate_clocks[origin] = next_time
-            self.time_queue.push(Task(origin, next_time, origin))
-            self.time_limit.push(next_time + (self.FanOut_delay[self_info.type] * self_info.hitlist.size()))
+            self.time_queue.push(Task(origin, next_time))
+            self.time_limit.push(next_time + (self.FanOut_delay[self_info.type] * self_info.hitlist.size))
 
     cdef void sync_queue_size(self) noexcept nogil:
         cdef size_t active_gates = self.gate_infolist.size() - self.hidden
@@ -1447,64 +1413,85 @@ cdef class Circuit:
 
     cdef void propagate(self, Py_ssize_t end_point) noexcept nogil:
         '''propagate the output of a gate to its targets'''
-        cdef Py_ssize_t wave_limit = self.gate_infolist.size() - self.hidden
-        if unlikely(wave_limit > self.queue[0].size()):
+        cdef Py_ssize_t active = self.gate_infolist.size() - self.hidden
+        if unlikely(active > self.queue[0].size()):
             self.sync_queue_size()
-
+        cdef Py_ssize_t wave_limit = active * self.wave_multiplier + self.wave_offset
         cdef Profile* profile
         cdef Profile* end
-        cdef uint8_t target_output
+        cdef uint8_t target_output, new_output, curr_logic
         cdef Py_ssize_t index = 0, size = 0
         cdef Py_ssize_t eval = 0
         cdef CPP_Gate** read_queue = self.queue[0].data()
         cdef CPP_Gate** write_queue = self.queue[1].data()
         cdef CPP_Gate* self_info
         cdef CPP_Gate* target
-        cdef int i, loc
+        cdef MacroCore* m
+        cdef int i, k, loc
         cdef unsigned int calc_time
 
         cdef CPP_Gate* gate_infolist = self.gate_infolist.data()            
         while end_point > 0:
-            if unlikely(wave_limit < 0):
+            if wave_limit>0:
+                wave_limit -= 1
+                for index in range(end_point):
+                    self_info = read_queue[index]
+                    self_info.flags &= ~FLAG_MARK
+                    if not (self_info.flags & FLAG_UPDATE):
+                        self.visual_queue.push_back(read_queue[index] - gate_infolist)   # target changed — mark dirty
+                        self_info.flags |= FLAG_UPDATE
+                    if unlikely(self_info.type == MACRO_GATE_ID):
+                        # its core writes its output gates; the changed ones join the next wave (its own hitlist is empty)
+                        m = <MacroCore*><void*>self_info.hitlist.data
+                        self_info.output = MACRO   # armed before the core runs (it does not touch it): any later input change differs from MACRO, so the macro is queued again
+                        m.eval(gate_infolist, self_info)
+                        eval += m.n_changed   # count the output pins it changed
+                        for k in range(m.n_changed):
+                            target = &gate_infolist[m.changed[k]]
+                            if not (target.flags & FLAG_MARK):
+                                target.flags |= FLAG_MARK
+                                write_queue[size] = target
+                                size += 1
+                    profile = self_info.hitlist.begin()
+                    end = self_info.hitlist.end()
+                    eval += self_info.hitlist.size
+                    new_output = self_info.output
+                    while profile < end:
+                        target = profile.target
+                        curr_logic = (new_output == profile.seed)
+                        target.logic += curr_logic - profile.logic
+                        target_output = target.output
+                        if new_output != UNKNOWN:
+                            target.evaluate()
+                        else:
+                            target.output = UNKNOWN
+                        write_queue[size] = profile.target
+                        size += (((target.flags & FLAG_MARK) == 0) & (target_output != target.output))
+                        target.flags |= FLAG_MARK * (target_output != target.output)
+                        profile.logic = curr_logic
+                        profile += 1
+                # size is actually the growing size of write_queue
+                end_point, size = size, 0
+                # buffer switching, read->write and write->read
+                read_queue, write_queue = write_queue, read_queue
+            else:
                 self.eval_count += eval
                 for i in range(end_point):
                     self_info = read_queue[i]
                     loc = <int>(read_queue[i] - gate_infolist)
                     self_info.flags &= ~FLAG_MARK
-                    calc_time = self.Global_Clock + self.Global_delay[self_info.type] + (self.FanIn_delay[self_info.type] * self_info.inputlimit) + (self.FanOut_delay[self_info.type] * self_info.hitlist.size())
+                    calc_time = self.Global_Clock + self.Global_delay[self_info.type] + (self.FanIn_delay[self_info.type] * self_info.reserved) + (self.FanOut_delay[self_info.type] * self_info.hitlist.size)
                     self.gate_clocks[loc] = calc_time
-                    self.time_queue.push(Task(loc, calc_time, loc))
+                    self.time_queue.push(Task(loc, calc_time))
                 with gil:
-                    if self.runner is None or self.runner.done():
-                        self.runner = asyncio.create_task(self.task_manager())
+                    try:
+                        loop = asyncio.get_running_loop()
+                        if self.runner is None or self.runner.done():
+                            self.runner = loop.create_task(self.task_manager())
+                    except RuntimeError:
+                        pass
                     return
-            wave_limit -= 1
-            for index in range(end_point):
-                self_info = read_queue[index]
-                self_info.flags &= ~FLAG_MARK
-                if not (self_info.flags & FLAG_UPDATE):
-                    self.visual_queue.push_back(read_queue[index] - gate_infolist)   # target changed — mark dirty
-                    self_info.flags |= FLAG_UPDATE
-                profile = self_info.hitlist.data()
-                end = profile + self_info.hitlist.size()
-                eval += self_info.hitlist.size()
-                while profile < end:
-                    target = profile.target
-                    target.logic += (self_info.output == target.seed) - (profile.output == target.seed)
-                    target_output = target.output
-                    if self_info.output != UNKNOWN:
-                        target.evaluate()
-                    else:
-                        target.output = UNKNOWN
-                    write_queue[size] = profile.target
-                    size += (((target.flags & FLAG_MARK) == 0) & (target_output != target.output))
-                    target.flags |= FLAG_MARK * (target_output != target.output)
-                    profile.output = self_info.output
-                    profile += 1
-            # size is actually the growing size of write_queue
-            end_point, size = size, 0
-            # buffer switching, read->write and write->read
-            read_queue, write_queue = write_queue, read_queue
+            
         self.eval_count += eval
 
     cdef void sweep(self, Py_ssize_t end_point) noexcept nogil:
@@ -1517,12 +1504,14 @@ cdef class Circuit:
 
         cdef Profile* profile
         cdef Profile* end
-        cdef uint8_t target_output
+        cdef uint8_t target_output, curr_logic
         cdef Py_ssize_t back_edges = 0,new_output=0
         cdef Py_ssize_t eval = 0
         cdef Py_ssize_t i
         cdef CPP_Gate* curr_gate
         cdef CPP_Gate* target
+        cdef MacroCore* m
+        cdef int k
 
         cdef CPP_Gate* gate_infolist = self.gate_infolist.data()
         cdef CPP_Gate** read_queue = self.queue[0].data()
@@ -1537,13 +1526,27 @@ cdef class Circuit:
             if not (curr_gate.flags & FLAG_UPDATE):
                 self.visual_queue.push_back(<int>(curr_gate - gate_infolist))
                 curr_gate.flags |= FLAG_UPDATE
-            profile = curr_gate.hitlist.data()
-            end = profile + curr_gate.hitlist.size()
-            eval += curr_gate.hitlist.size()
+            if unlikely(curr_gate.type == MACRO_GATE_ID):
+                m = <MacroCore*><void*>curr_gate.hitlist.data
+                curr_gate.output = MACRO   # armed before the core runs (it does not touch it): any later input change differs from MACRO, so the macro is queued again
+                m.eval(gate_infolist, curr_gate)
+                eval += m.n_changed
+                for k in range(m.n_changed):
+                    target = &gate_infolist[m.changed[k]]
+                    if (target.flags & FLAG_MARK) == 0:
+                        target.flags |= FLAG_MARK
+                        if curr == NULL or target < curr:
+                            curr = target
+                        if threshold == NULL or target > threshold:
+                            threshold = target
+            profile = curr_gate.hitlist.begin()
+            end = curr_gate.hitlist.end()
+            eval += curr_gate.hitlist.size
 
             while profile < end:
                 target = profile.target
-                target.logic += (new_output == target.seed) - (profile.output == target.seed)
+                curr_logic = (new_output == profile.seed)
+                target.logic += curr_logic - profile.logic
                 target_output = target.output
                 if new_output != UNKNOWN:
                     target.evaluate()
@@ -1557,7 +1560,7 @@ cdef class Circuit:
                     if threshold == NULL or target > threshold:
                         threshold = target
 
-                profile.output = new_output
+                profile.logic = curr_logic
                 profile += 1
 
         # If none of the immediate targets changed, no sweep is required
@@ -1572,13 +1575,28 @@ cdef class Circuit:
                 if not (curr.flags & FLAG_UPDATE):
                     self.visual_queue.push_back(<int>(curr - gate_infolist))   # target changed — mark dirty
                     curr.flags |= FLAG_UPDATE
-                profile = curr.hitlist.data()
-                end = profile + curr.hitlist.size()
-                eval += curr.hitlist.size()
+                if unlikely(curr.type == MACRO_GATE_ID):
+                    m = <MacroCore*><void*>curr.hitlist.data
+                    curr.output = MACRO   # armed before the core runs (it does not touch it): any later input change differs from MACRO, so the macro is queued again
+                    m.eval(gate_infolist, curr)
+                    eval += m.n_changed
+                    for k in range(m.n_changed):
+                        target = &gate_infolist[m.changed[k]]
+                        if (target.flags & FLAG_MARK) == 0:
+                            target.flags |= FLAG_MARK
+                            if target <= curr:
+                                read_queue[back_edges] = target
+                                back_edges += 1
+                            if target > threshold:
+                                threshold = target
+                profile = curr.hitlist.begin()
+                end = curr.hitlist.end()
+                eval += curr.hitlist.size
                 new_output=curr.output
                 while profile < end:
                     target = profile.target
-                    target.logic += (new_output == target.seed) - (profile.output == target.seed)
+                    curr_logic = (new_output == profile.seed)
+                    target.logic += curr_logic - profile.logic
                     target_output = target.output
                     if new_output != UNKNOWN:
                         target.evaluate()
@@ -1592,7 +1610,7 @@ cdef class Circuit:
                         if target > threshold:
                             threshold = target
 
-                    profile.output = new_output
+                    profile.logic = curr_logic
                     profile += 1
             curr += 1
 
@@ -1613,13 +1631,13 @@ cdef class Circuit:
         # Pre-allocate list size to avoid Python heap fragmentation
         cdef int total_edges = 0
         for i in range(n):
-            total_edges += self.gate_infolist[i].hitlist.size()
+            total_edges += self.gate_infolist[i].hitlist.size
             
         jumps = [0] * total_edges
         cdef int edge_idx = 0
         
         for i in range(n):
-            for j in range(self.gate_infolist[i].hitlist.size()):
+            for j in range(self.gate_infolist[i].hitlist.size):
                 target = self.gate_infolist[i].hitlist[j].target - self.gate_infolist.data()
                 jump = abs(target - i)
                 jumps[edge_idx] = jump
@@ -1646,7 +1664,7 @@ cdef class Circuit:
                         # half-period (time < next oscillator tick)
                         if not self.time_limit.empty():
                             limit_time = self.time_limit.top()
-                            while (not self.time_queue.empty() and self.time_queue.top().time < limit_time):
+                            while (not self.time_queue.empty() and self.time_queue.top().time <= limit_time):
                                 task = self.time_queue.top()
                                 self.time_queue.pop()
                                 self.complete_task(task)
@@ -1659,6 +1677,70 @@ cdef class Circuit:
                     else:
                         break
             await asyncio.sleep(DELAY)
+
+    cpdef unsigned long long drain_timed_queue(self, unsigned long long max_tasks = 0, unsigned int max_time = 0):
+        '''Synchronously process all pending tasks in the priority queue with gate delays, without async or GIL bottlenecks.'''
+        cdef Task task
+        cdef unsigned long long count = 0
+        with nogil:
+            while not self.time_queue.empty():
+                if max_time > 0 and self.time_queue.top().time >= max_time:
+                    break
+                task = self.time_queue.top()
+                self.time_queue.pop()
+                self.complete_task(task)
+                count += 1
+                # time_limit is only consumed by task_manager; drop entries that are already
+                # in the past so synchronous draining of clock variables keeps it bounded
+                while not self.time_limit.empty() and self.time_limit.top() <= self.Global_Clock:
+                    self.time_limit.pop()
+                if max_tasks > 0 and count >= max_tasks:
+                    break
+        return count
+
+    cpdef void toggle_timed(self, int target, int value, unsigned int delay = 0):
+        '''Toggle a variable and schedule its event into the priority queue at Global_Clock + delay.'''
+        cdef CPP_Gate* info = &self.gate_infolist[target]
+        cdef unsigned int event_time
+        if info.flags & FLAG_SCHEDULED:
+            return
+        if value != info.output:
+            info.flags = (info.flags & ~FLAG_VALUE) | value
+            info.output = value if MODE != DESIGN else UNKNOWN
+            event_time = self.Global_Clock + delay
+            self.gate_clocks[target] = event_time
+            self.time_queue.push(Task(target, event_time))
+
+    cpdef unsigned long long step_timed(self, int target, int value, unsigned int delay = 0):
+        '''Convenience function: toggle_timed and immediately drain the priority queue until empty.'''
+        self.toggle_timed(target, value, delay)
+        return self.drain_timed_queue()
+
+    cpdef unsigned long long batch_toggle_timed(self, list batch, unsigned int delay = 0):
+        '''Schedule a batch of (target, value) toggles and drain the priority queue until empty.'''
+        cdef tuple pair
+        for pair in batch:
+            self.toggle_timed(pair[0], pair[1], delay)
+        return self.drain_timed_queue()
+
+    cpdef int timed_queue_size(self):
+        '''Return the number of pending tasks in the priority queue.'''
+        return self.time_queue.size()
+
+    cpdef bint timed_queue_empty(self):
+        '''Return True if the priority queue is empty.'''
+        return self.time_queue.empty()
+
+    cpdef unsigned long long run_clock_timed(self, int clk_target, unsigned int cycles, unsigned int half_period = 0):
+        '''Toggle a clock for N complete cycles (0 -> 1 -> 0) synchronously in pure C++.'''
+        cdef unsigned int i
+        cdef unsigned long long total_tasks = 0
+        for i in range(cycles):
+            self.toggle_timed(clk_target, 1, half_period)
+            total_tasks += self.drain_timed_queue()
+            self.toggle_timed(clk_target, 0, half_period)
+            total_tasks += self.drain_timed_queue()
+        return total_tasks
 
     # ── Visual-queue helpers (called from the UI layer) ──────────────────
     cpdef bint visual_queue_empty(self):
