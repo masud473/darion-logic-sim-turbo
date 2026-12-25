@@ -14,6 +14,31 @@ VPI_TIMER_VPI = os.path.join(VPI_DIR, 'vpi_timer.vpi')
 
 _GSCLIB_CELL = r'\b(AND2X1|INVX1|BUFX1|DFFSRX1|DFFX1|NOR2X1|NAND2X1|AOI21X1|OAI21X1|MX2X1|XOR2X1|TLATX1)\b'
 
+# The network of tests/src/DFF_gate.json, which Darion uses for ISCAS89.
+_GATE_DFF = """module {name} (CK, Q, D);
+   input CK, D; output Q; wire nck, nd, m1, m2, m3, m4, s1, s2, qn;
+   not (nck, CK); not (nd, D);
+   nand (m1, D, nck); nand (m2, nd, nck); nand (m3, m1, m4); nand (m4, m2, m3);
+   nand (s1, m3, CK); nand (s2, m4, CK); nand (Q, s1, qn); nand (qn, s2, Q);
+endmodule"""
+
+
+def gate_flops_on() -> bool:
+    """DARION_GLS_FLOPS=1 (--gls-flops): Icarus and Verilator get the same gate-level flops as Darion."""
+    return bool(os.environ.get("DARION_GLS_FLOPS"))
+
+
+def with_gate_flops(netlist: str) -> str:
+    """With gate_flops_on(), an ISCAS89 netlist with its behavioural dff written as gates. Otherwise unchanged."""
+    if not gate_flops_on():
+        return netlist
+    netlist, replaced = re.subn(r'\bmodule\s+(dff)\b.*?\bendmodule\b', lambda m: _GATE_DFF.format(name=m[1]),
+                                netlist, flags=re.DOTALL | re.IGNORECASE)
+    if not replaced:   # the netlist uses the cell without defining it
+        for name in sorted(set(re.findall(r'^\s*(dff)\s', netlist, re.MULTILINE | re.IGNORECASE))):
+            netlist += "\n" + _GATE_DFF.format(name=name) + "\n"
+    return netlist
+
 
 def resolve_path(target: str) -> str:
     """The path as given, or the same path below tests/ or the repository root."""

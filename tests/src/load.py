@@ -27,7 +27,7 @@ sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _TESTS_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
 
-from common import get_v_files
+from common import gate_flops_on, get_v_files, with_gate_flops
 
 def find_gsclib_path(start_path: str = "") -> str:
     """Locate GSCLib_3.0.v in the repository."""
@@ -296,6 +296,7 @@ def measure_icarus_ram(v_file: str) -> dict:
 
     vvp_file = os.path.splitext(v_file)[0] + "_mem.vvp"
     empty_vvp_file = os.path.splitext(v_file)[0] + "_empty.vvp"
+    gate_netlist = os.path.splitext(v_file)[0] + "_mem_gate_ic.v"
     
     try:
         # 1. Measure Empty VVP Baseline
@@ -313,6 +314,9 @@ def measure_icarus_ram(v_file: str) -> dict:
         gsclib = find_gsclib_path(v_file)
         if is_iwls_netlist(v_file, content) and gsclib:
             cmd.append(gsclib)
+        elif gate_flops_on() and re.search(r'\bdff\s', content, re.IGNORECASE):
+            with open(gate_netlist, 'w', encoding='utf-8') as f: f.write(with_gate_flops(content))
+            cmd[3] = gate_netlist
         elif re.search(r'\bdff', content, re.IGNORECASE) and not re.search(r'\bmodule\s+dff\b', content, re.IGNORECASE):
             cmd.append(dff_stub)
             
@@ -350,7 +354,7 @@ def measure_icarus_ram(v_file: str) -> dict:
     except Exception as e:
         return {"error": "Subprocess N/A"}
     finally:
-        for p in (vvp_file, empty_vvp_file):
+        for p in (vvp_file, empty_vvp_file, gate_netlist):
             if os.path.exists(p): 
                 try: os.remove(p)
                 except: pass
@@ -405,6 +409,9 @@ def measure_verilator_ram(v_file: str) -> dict:
         if is_iwls_netlist(v_file, v_content) and gsclib:
             from iwls_sequential_harness import verilator_gsclib
             comp_cmd.append(verilator_gsclib(gsclib, base_path + "_mem_gsclib.v"))
+        elif gate_flops_on() and re.search(r'\bdff\s', v_content, re.IGNORECASE):
+            comp_cmd[-1] = base_path + "_mem_gate_ve.v"
+            with open(comp_cmd[-1], 'w', encoding='utf-8') as f: f.write(with_gate_flops(v_content))
         comp_cmd.extend(["--exe", tb_file, "--top-module", module_name, "--Mdir", obj_dir])
         comp_res = subprocess.run(comp_cmd, capture_output=True, text=True)
         if comp_res.returncode != 0: return {"error": "Parse N/A"}
@@ -456,7 +463,7 @@ def measure_verilator_ram(v_file: str) -> dict:
     except Exception as e:
         return {"error": "Subprocess N/A"}
     finally:
-        for p in (tb_file, base_path + "_dummy.cpp", base_path + "_dummy_exe", base_path + "_mem_gsclib.v"):
+        for p in (tb_file, base_path + "_dummy.cpp", base_path + "_dummy_exe", base_path + "_mem_gsclib.v", base_path + "_mem_gate_ve.v"):
             if os.path.exists(p): 
                 try: os.remove(p)
                 except: pass

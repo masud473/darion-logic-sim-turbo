@@ -335,7 +335,7 @@ Small sequential circuits still run slightly slower than with `propagate`.
 1. **Papers still to find and read:** `research/papers/README.md`. What each one is for: `Related_Works.md` section 0.
 2. **An ARM and an Intel machine** for the ablation (6b). Done so far: Zen 5 and one older x86 (Zen 3, `Benchmark/5675U.md`).
 3. Probe the predictor memorization claim directly (history depth) or keep it as a stated hypothesis.
-4. tv80: the Verilator testbench disagrees with Icarus (Darion matches Icarus); cause unknown, so there is no Verilator speed for this workload. Retest with the nonblocking library.
+4. tv80 in Verilator: solved 2026-12-25. The testbench allowed memory writes during reset, and Verilator, which starts flops at 0, overwrote the first program byte. With writes blocked during reset all three flop libraries match Icarus (0 of 1,278,872 bits). The speed of this workload in Verilator is still to be measured.
 5. Calibrating delays to a cell library: per-type fitting improved single gates, not whole paths (`Failed_Paths.md`).
 6. Multithreaded Verilator and a non-default Verilator configuration were not tried.
 

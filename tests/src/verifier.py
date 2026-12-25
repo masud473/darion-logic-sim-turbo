@@ -35,7 +35,7 @@ _PROJECT_ROOT = os.path.dirname(_TESTS_DIR)
 for _p in (_SCRIPT_DIR, _TESTS_DIR, _PROJECT_ROOT):
     sys.path.insert(0, _p)
 
-from common import classify_circuit, get_v_files
+from common import classify_circuit, gate_flops_on, get_v_files, with_gate_flops
 from iwls_sequential_harness import (cpp_ident, find_gsclib_path, parse_iwls_ports, verilator_gsclib,
                                      verilator_make_jobs)
 from reset_hold import assert_reset, hold, reset_holds
@@ -216,7 +216,7 @@ def run_icarus(v_file: str, vectors: list, suite: str) -> list:
             sources = [_gsclib(v_file), v_file]
         elif suite == "iscas89":
             with open(v_file, 'r', encoding='utf-8') as f:
-                content = f.read()
+                content = with_gate_flops(f.read())
             if not re.search(r'\binitial\s+Q\s*=\s*0\b', content):   # the netlist's own DFF must power up at 0
                 content = re.sub(r'(\bmodule\s+dff\b.*?)\balways\b', r'\1initial Q = 0;\n    always', content,
                                  flags=re.DOTALL | re.IGNORECASE)
@@ -243,7 +243,12 @@ def run_verilator(v_file: str, vectors: list, suite: str) -> list:
             sources = [verilator_gsclib(_gsclib(v_file), os.path.join(tmp, "gsclib.v")), v_file]
         elif suite == "iscas89":
             with open(v_file, 'r', encoding='utf-8') as f:
-                sources = [v_file] + _dff_models(f.read(), tmp)
+                content = f.read()
+            sources = [v_file] + _dff_models(content, tmp)
+            if gate_flops_on():
+                sources = [os.path.join(tmp, "netlist.v")]
+                with open(sources[0], 'w', encoding='utf-8') as f:
+                    f.write(with_gate_flops(content))
 
         _run(["verilator", "-O3", "-Wno-fatal"] + flags + ["--cc"] + sources +
              ["--exe", tb, "--top-module", module_name, "--Mdir", obj_dir], "Verilator compile")
@@ -387,6 +392,9 @@ def verify_circuit(v_file: str, vector_count: int = 1000, seed: int = 42,
     if ref_key is None:
         errors.setdefault("reference", "no engine ran")
 
+    # Bits Icarus does not know are not compared: IWLS, and ISCAS89 with gate-level flops (they have no reset).
+    skip_x = suite == "iwls" or (suite == "iscas89" and gate_flops_on())
+    skipped_x = 0
     mismatches, vector_logs = [], []
     if ref_key is not None:
         # On IWLS a Verilator difference is reported but only Darion's decide the result.
@@ -394,8 +402,9 @@ def verify_circuit(v_file: str, vector_count: int = 1000, seed: int = 42,
         judged = judged or list(states)
         for i in range(warmup_count, len(vectors)):
             ref = states[ref_key][i]
-            ok = {k: states_match(s[i], ref, suite == "iwls") for k, s in states.items()}
+            ok = {k: states_match(s[i], ref, skip_x) for k, s in states.items()}
             passed = all(ok[k] for k in judged)
+            skipped_x += ref.count(2) if skip_x else 0
             entry = {"vector_id": i - warmup_count, "inputs": vectors[i], "expected": ref, "ref_source": ref_name}
             vector_logs.append({**entry, **{k: states[k][i] if k in states else "SKIPPED" for k, _ in BACKENDS},
                                 "pass": passed})
@@ -413,6 +422,7 @@ def verify_circuit(v_file: str, vector_count: int = 1000, seed: int = 42,
         "pass_count": (len(vector_logs) - len(mismatches)) // per_vector,
         "fail_count": len(mismatches),
         "status": "FAIL" if mismatches or errors else "PASS",
+        "x_bits_not_compared": skipped_x,
         "mismatches": mismatches,
         "vector_logs": vector_logs,
     }
@@ -455,6 +465,9 @@ def print_report(res: dict):
     names = dict(BACKENDS)
     for key, message in res.get("errors", {}).items():
         print(f"  └─> {names.get(key, key)} did not run: {message}")
+    if res["x_bits_not_compared"]:
+        bits = res["outputs_count"] * len(res["vector_logs"])
+        print(f"  └─> not compared: {res['x_bits_not_compared']:,} of {bits:,} output bits, X in Icarus")
     if res["mismatches"]:
         mm = res["mismatches"][0]
         print(f"  └─> First mismatch at vector #{mm['vector_id']}:")

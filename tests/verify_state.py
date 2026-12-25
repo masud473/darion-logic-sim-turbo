@@ -248,9 +248,9 @@ def run_darion(vfile, phys, flop_names, sim_mode):
 # --workload tv80: a Z80 program running closed-loop on the tv80 gate-level netlist (IWLS 2005 / Opencores).
 # The same environment (reset sequence, combinational ROM/RAM read, write on the rising edge) is implemented
 # for an Icarus testbench (golden, 4-state) and a Darion driver; bus traces (control strobes, address, data
-# out) are compared every half cycle. There is no Verilator leg: a Verilator testbench running the same
-# environment on the Cadence UDP netlist diverges from Icarus within the first instructions while Darion
-# matches Icarus, so its trace is not a usable reference (root cause not investigated; see the claims doc).
+# out) are compared every half cycle. There is no Verilator leg here, but this testbench gives the same trace in
+# Verilator. Memory writes are off during reset: Verilator starts every flop at 0, so mreq_n and wr_n look active
+# at the first clock edge, and without the check the first program byte was overwritten.
 # Program (loops forever; results land in RAM so the run is checkable without trusting any simulator):
 #     0000 31 00 90   LD SP,9000h
 #     0003 21 00 80   LD HL,8000h
@@ -300,7 +300,7 @@ module tb;
               .busak_n(busak_n), .A(A), .do(dout), .reset_n(reset_n), .clk(clk), .wait_n(1'b1), .int_n(1'b1),
               .nmi_n(1'b1), .busrq_n(1'b1), .di(di));
     always @(*) di = (!mreq_n && !rd_n) ? mem[A] : 8'h00;
-    always @(posedge clk) if (!mreq_n && !wr_n) mem[A] <= dout;
+    always @(posedge clk) if (reset_n && !mreq_n && !wr_n) mem[A] <= dout;  // a 2-state simulator starts with wr_n = 0
     initial begin
 {dump}        for (i = 0; i < 65536; i = i + 1) mem[i] = 8'h00;
 {mem_init}

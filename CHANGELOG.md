@@ -3,6 +3,27 @@
 What changed, newest first. Each entry also says what was left out on purpose and what is still open.
 Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
 
+## 2026-12-25: Test batch for the TODO list
+
+No engine change. Results are in `scratch/2026-12-25-todo-tests/` (not in git).
+
+### Measured
+- Flop states of all 43 IWLS circuits: 0 mismatches against Icarus, and against Verilator for the 36 circuits it ran on (1,000 cycles, the seven largest 300 and without Verilator).
+- Outputs at 5,000 vectors: ISCAS85 11 of 11, ISCAS89 15 of 15, EPFL 11 of 11.
+- Edit cost, pinned and repeated: 0 wrong gates in 78 runs, slowest edit 11.2 ms; Icarus needs 0.17 to 4.65 s to compile the same circuits (`research/Claims.md`, Claim 8).
+- Speed baseline to compare a new `optimize()` with: 80 circuits, three pinned runs. Geometric mean against Icarus: `propagate` 7.9x, `sweep` 7.0x.
+
+### Fixed
+- **tv80 in Verilator.** The testbench allowed memory writes during reset. Verilator starts every flop at 0, so the active-low write strobe looked active at the first clock edge and the first program byte became `00`. With writes blocked during reset (`verify_state.py`), Verilator matches Icarus on all 1,278,872 bits with all three flop libraries. The Icarus trace did not change. Neither the netlist nor a flop model was wrong.
+
+### Added
+- `DARION_GLS_FLOPS=1` (`--gls-flops` in `master_test.py`) now also covers ISCAS89: Icarus and Verilator get the same gate-level flop as Darion in the verifier, the benchmark and the memory test. Off by default. 15 of 15 circuits agree. X bits in Icarus are skipped and counted.
+
+### Not done
+- Speed of the tv80 program in Verilator.
+- Edit cost of a visual simulator, and of hyp.
+- Verilator rebuild times above b17.
+
 ## 2026-12-25: Gate-level flop with set and reset
 
 ### Fixed
@@ -15,8 +36,11 @@ Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history
 - New: C9 in `test_timing.py` (Q and QN stay still while reset or set is held).
 - State of every flop against Icarus with the new netlists, `propagate` and `sweep`: 42 of 43 circuits without a mismatch (300 cycles, the seven largest 30).
 
+### Documented
+- Why Icarus shows X where Darion shows 0 or 1, with a check on seven circuits (`research/Design_Notes.md` 3c, `tests/README.md`).
+
 ### Not done
-- `mem_ctrl` with `--gls-flops` still differs from Icarus in 9 timer flops, as before the fix. Cause unknown.
+- `mem_ctrl` with `--gls-flops` still differs from Icarus in 9 timer flops, as before the fix. This is a zero-delay race in the gate-level Icarus run, not in Darion: with 10 ps per flop everything agrees.
 - Benchmark tables of IWLS circuits were measured with the old flop.
 - Projects that already contain this flop keep the old one until it is loaded again.
 

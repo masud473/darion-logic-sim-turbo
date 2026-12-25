@@ -34,7 +34,7 @@ sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _TESTS_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
 
-from common import VPI_DIR, build_vpi_timer
+from common import VPI_DIR, build_vpi_timer, gate_flops_on, with_gate_flops
 from perf_control import write_report   # tests/src is on sys.path (above)
 
 def parse_verilog_ports_89(v_file: str):
@@ -112,7 +112,7 @@ def generate_icarus_tb_89(v_file: str, tb_file: str,
 
     # Read the original netlist content
     with open(v_file, 'r', encoding='utf-8') as f:
-        content = f.read()
+        content = with_gate_flops(f.read())
 
     # Inject 'initial Q = 0' into any embedded dff module that lacks it
     if not re.search(r'\binitial\s+Q\s*=\s*0\b', content):
@@ -505,11 +505,15 @@ def run_verilator_harness_89(v_file: str, vectors: int, warmup: int, use_perf: b
                 f.write("".join(str(v) for v in vec) + "\n")
 
         with open(v_file, 'r', encoding='utf-8') as f:
-            content = f.read()
+            content = with_gate_flops(f.read())
 
         has_dff_def = re.search(r'\bmodule\s+(?i:dff)\b', content)
-        extra_v_files = []
-        if not has_dff_def:
+        sources = [v_file]
+        if gate_flops_on():
+            with open(dff_helper, 'w', encoding='utf-8') as f:
+                f.write(content)
+            sources = [dff_helper]
+        elif not has_dff_def:
             with open(dff_helper, 'w', encoding='utf-8') as f:
                 f.write(
                     "module DFF (input CK, output reg Q, input D);\n"
@@ -521,12 +525,12 @@ def run_verilator_harness_89(v_file: str, vectors: int, warmup: int, use_perf: b
                     "    always @(posedge CK) Q <= D;\n"
                     "endmodule\n"
                 )
-            extra_v_files.append(dff_helper)
+            sources.append(dff_helper)
 
         generate_verilator_tb_89(v_file, tb_file, module_name, inputs, clock_idx, use_perf=use_perf)
 
         t_comp_start = time.perf_counter_ns()
-        comp_cmd = ["verilator", "-O3", "-Wno-fatal", "--cc", v_file] + extra_v_files + [
+        comp_cmd = ["verilator", "-O3", "-Wno-fatal", "--cc"] + sources + [
             "--exe", tb_file, "--top-module", module_name, "--Mdir", obj_dir
         ]
         comp_res = subprocess.run(comp_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

@@ -5,39 +5,32 @@ Rewritten 2026-12-22, updated 2026-12-25. The scratch scripts and folders named 
 ---
 # Open
 
-## 0. Next: new `optimize()`, loop detection and bitmap sweep (top priority since 2026-12-23)
+## 0. Late: new `optimize()`, loop detection and bitmap sweep (moved behind everything except macros, 2026-12-25)
 One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` section 18.
 * [ ] Loop detection in C++: leftovers in list order, alarm after too many sweeps. After the alarm, look for a repeated state before calling it endless (2V and k+1 are not proven bounds). Measure its cost.
 * [ ] `optimize('simulate')`: try plain first-reached BFS instead of the topological BFS (1.16x for `propagate` over 50k gates, about even below; scratch only). Measure its build time, macros and ICs. The sweep keeps its own order. Also test orders for the timed mode.
 * [ ] Right answers: small random families, 156 circuits, RISC-V, edits after `optimize()`, macro flops, Icarus and Verilator.
 * [ ] When `propagate()` reaches its limit, try the sweep before the timed queue (16.1; tested in a copy).
-* [ ] Speed of the C++ build against `propagate` and today's sweep.
+* [ ] Speed of the C++ build against `propagate` and today's sweep. The "before" numbers are stored (2026-12-25, 80 circuits, three pinned runs): `scratch/2026-12-25-todo-tests/results/speed_summary.json`.
 * [ ] Find and read the papers still missing in `research/papers/README.md`.
 * [ ] Move it into `reactor/` (author's approval), then measure Claim 5 again. This also fixes today's `sweep`, which is wrong on some circuits built from loose gates (self-clearing counters, latch-gated 7474 flops; `Sweep_Methods.md` 10.4). Until then, use `propagate` for judging.
 
 ## 1. Engine correctness (needed by any circuit judge)
-* [ ] **Same answer in any gate order.** A gate with partly unknown inputs can depend on event order. In the judge test, a counter or shift register with its reset unwired was accepted in 7-8% of shuffled gate orders. Design and constraints: `Design_Notes.md` 4.3.
+* [ ] **Same answer in any gate order** (last of this section, 2026-12-25). A gate with partly unknown inputs can depend on event order. In the judge test, a counter or shift register with its reset unwired was accepted in 7-8% of shuffled gate orders (7 to 8.5% again on 2026-12-25, with flops made of 6 NANDs). With `DFFSR_gate` flops, `propagate` and timed mode gave one answer in 2,000 orders; `sweep` differed in 0.5 to 1.1%. Design and constraints: `Design_Notes.md` 4.3.
 
 * [ ] In COMPILE mode, let edits use the sweep instead of `propagate` (hyp: 0.28 s per edit), and run `optimize()` again after a batch of edits.
 
-* [ ] **mem_ctrl with `--gls-flops`:** 9 `u5_timer` flops differ from Icarus (3,000 mismatches in 500 cycles with `--all-clocks`); with the library flops 0. Same with the flop from before 2026-12-25 and with the netlists converted again. Cause unknown.
 * [ ] **`truthTable()` must not change the circuit** (later): run it on a copy of the circuit, made through the JSON format (author's idea, 2026-12-25). Warn when the circuit has loops.
 
 ## 2. Speed
-* [ ] **Prefetch in `propagate`:** 1.19x on 8 real circuits in a scratch build. Decide whether to merge it.
 * [ ] **Truth-table groups, after section 0** (`Sweep_Methods.md` section 19): 1.43x over the new sweep on real circuits in a test program, up to 5.6x. First decide how a folded gate is read and edited, and how unknown values work.
 
 ## 3. Measurements for the paper
-* [ ] Edit cost again, pinned and repeated, against Icarus, a Verilator rebuild and a visual simulator on the same edits. Supporting table only: editing is expected of a visual simulator.
-* [ ] **Visual simulators:** one more simulator, Verilator on the same rows, more circuits (results so far: `Research_Notes.md` 3b+).
 * [ ] **Main figure** - cumulative ablation: add one optimization at a time and measure each step, in the full engine. Include packed hitlists and macro dispatch, and record both in `Benchmark/9700X.md`.
-* [ ] tv80 workload: its Verilator testbench disagrees with Icarus. Retest with the nonblocking library.
-
 * [ ] Rerun the stored sequential benchmark tables with the fixed reset (numbers from before 2026-12-19 used a random reset) and the new `DFFSR_gate` flop (IWLS netlists changed 2026-12-25).
 
 ## 4. Test tooling and docs
 * [ ] `--rtl` / `--gls` flags on the remaining test scripts, in place of `DARION_GLS_FLOPS`.
-* [ ] ISCAS89 scripts: a gate-level flop for Icarus and Verilator (Darion already uses one there).
 
 ## 5. Macros (only after everything above, decided 2026-12-24)
 * [ ] **Flop macros behave alike:** DFF samples on `ck != 0`, DFFSR on `ck == 1`; DFF keeps an unknown D, DFFSR loads 0. Rerun the 13 Icarus comparisons and tv80 after the change.
@@ -56,6 +49,8 @@ One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` secti
 * [ ] An ARM and an Intel machine (`Research_Notes.md` 6b); only one older x86 is covered.
 
 ## Parked
+* Prefetch in `propagate`: dropped by the author (2026-12-25). It measured 1.19x in a scratch build.
+* More visual simulators: not needed, Logisim-evolution and Digital are enough (2026-12-25).
 * Same-tick changes in timed mode (B8) are a property of the delay model, not a bug (decided 2026-12-25; `Timing_Report.md`, "Known deviations and limits"). Only if exact ties must ever match Icarus to the picosecond, or `optimize()` must not move them: apply all changes of a tick, then evaluate each gate once.
 * Future plan (author's idea, 2026-12-25), much later: in the timing diagram, choose the inputs and outputs and their order first, then run. This would also show plain inputs such as reset, which are not recorded today.
 * Maybe never: move a wire in one step (`rewire`), without the unknown in between (decided 2026-12-25). Cutting or deleting a wire makes the gate unknown, and that is right: keeping the old value would hide the edit. A scratch version works (0 of 448 edits changed anything; `Claims.md`, Claim 8). Only needed for a "drag this wire end" action, or if the paper claims that edits keep the state.
@@ -66,7 +61,6 @@ One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` secti
 # Works in scratch, not in the app yet
 Built and tested in a copy. Each one still has an open item above.
 * New gate order with the bitmap sweep (section 0)
-* Prefetch in `propagate`, 1.19x (section 2)
 * Truth-table groups, 1.43x, in a test program (section 2)
 * Trying the sweep when `propagate()` reaches its limit (section 0)
 * Macro-to-Q edge in the sort, 1.21x (section 5)
@@ -104,6 +98,8 @@ Newest first in each group. Details: `CHANGELOG.md` (from 2026-12-24), `research
 * [x] Macro power-up rule: unknown until loaded, unless `init` is set (2026-10-25)
 
 ### Correctness checks
+* [x] `mem_ctrl` with gate-level flops: Darion was right. The gate-level Icarus run has a race at zero delay; with 10 ps per flop, Darion, Icarus and Verilator agree (2026-12-25)
+* [x] New `DFFSR_gate` netlists: all 43 IWLS circuits match Icarus in every flop (1,000 cycles, the seven largest 300), the 36 smaller ones also Verilator; ISCAS85, ISCAS89 and EPFL outputs at 5,000 vectors (2026-12-25)
 * [x] Same-tick changes (B8) explained: one change counts as just before the other, as in real wires. With 1 ps between them, Icarus gives the same times (2026-12-25)
 * [x] Why `propagate` and sweep power up differently on 11 OpenCores circuits: flip-flops that the reset does not reach
 * [x] The 9 circuits where bitmap and `propagate` differ: only flip-flop start values, gone after the first reset (2026-12-23)
@@ -116,6 +112,10 @@ Newest first in each group. Details: `CHANGELOG.md` (from 2026-12-24), `research
 * [x] Bug-finding case study on tv80
 
 ### Measurements
+* [x] tv80 in Verilator: the testbench overwrote the first program byte during reset; fixed, 0 mismatches with all three flop libraries (2026-12-25)
+* [x] ISCAS89 with Darion's gate-level flop in Icarus and Verilator, 15 of 15 agree (`DARION_GLS_FLOPS=1`, 2026-12-25)
+* [x] Edit cost repeated and pinned: 0 wrong gates in 78 runs, slowest edit 11.2 ms, against 0.17-4.65 s for an Icarus recompile (2026-12-25)
+* [x] Speed baseline for the new `optimize()`: 80 circuits, three pinned runs (2026-12-25)
 * [x] Digital and Logisim-evolution without their UI, 9 circuits each (2026-12-23)
 * [x] Levelized event queue as a baseline (2026-12-22)
 * [x] Same netlist against Icarus and Verilator, including des_perf and vga_lcd (2026-12-20)

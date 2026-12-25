@@ -121,6 +121,29 @@ The scale, on a clock with one gate:
 * With several clocks the fastest one sets the scale, and all share one anchor, so they keep their ratio.
 * Without a running clock there is no cycle to scale. `task_manager` then runs one batch of waiting events every `DELAY / 10` seconds.
 
+## 3c. Why Icarus shows X where Darion shows 0 or 1 (2026-12-25)
+
+A flop without a reset has no defined value at power-up. The two simulators treat that differently, and both on purpose:
+
+* **Icarus** keeps the value unknown (X) until the circuit itself forces a known one. A flop can be clocked many times and stay X, when its next value depends on its own unknown value (a counter without a reset, for example). X means "not decided by the design", which helps to find a missing reset.
+* **Darion** lets each latch settle to 0 or 1, as real hardware does. The difference to a real chip: there the value can be different at every power-up, while Darion starts these flops the same way every time (at 0 in the circuits below).
+
+So an X in a comparison is not an error of either simulator, and those bits are skipped. **Limit:** a circuit that only works because its flops happen to start at 0 looks right in Darion. To judge a design, its reset must be tested, or several starting values tried.
+
+**Checked** on ISCAS89 with the same gate-level flop in Icarus and the same vectors, 1,000 per circuit. The vectors hold only 0 and 1, so the test script does not put the X there. "Known start" gives every flop a value before the first clock edge, in four ways: all 0, all 1, random, and the opposite of that random start.
+
+| Circuit | Output bits | X, no known start | X, known start | Skipped bits that change with the start | Known bits that change with the start | Darion against Icarus started at 0 |
+|---|---:|---:|---:|---:|---:|---:|
+| s27 | 2,000 | 6 | 0 | 6 | 0 | 0 differ |
+| s420 | 2,000 | 476 | 0 | 272 | 0 | 0 differ |
+| s1423 | 10,000 | 0 | 0 | 0 | 0 | 0 differ |
+| s5378 | 98,000 | 1,283 | 0 | 1,279 | 0 | 0 differ |
+| s9234 | 78,000 | 12,015 | 0 | 3,748 | 0 | 0 differ |
+| s13207 | 304,000 | 85,077 | 0 | 27,296 | 0 | 0 differ |
+| s38417 | 212,000 | 46,401 | 0 | 38,638 | 0 | 0 differ |
+
+The X bits that did not change are either the same for every start, where Icarus is too careful (it does not see that `a AND NOT a` is 0 when `a` is X), or need a start that was not among the four. The usual ISCAS89 scripts show no X because their flop model starts at 0 (`initial Q = 0`).
+
 ## 4. Designs for open work (moved word for word from `TODO.md`, 2026-12-22)
 
 The design of the next task (`optimize()`, loop detection, bitmap sweep) is in `Sweep_Methods.md` section 18, not here.
