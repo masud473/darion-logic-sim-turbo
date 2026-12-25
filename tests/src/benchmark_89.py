@@ -1136,7 +1136,8 @@ def main():
                     e_res["raw_time_ms"] = e_res["time_ms"]
                     e_res["raw_vectors"] = e_meas
                     e_res["time_ms"] = (e_res["time_ms"] / e_meas) * tgt_meas
-                    e_res["measured_vectors"] = tgt_meas
+                    # every count, or master_test.py sees the small one and scales the time up a second time
+                    e_res["measured_vectors"] = e_res["logical_vectors"] = e_res["logical_count"] = tgt_meas
                     if "total_evals" in e_res:
                         e_res["total_evals"] = int((e_res["total_evals"] / e_meas) * tgt_meas)
         else:

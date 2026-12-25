@@ -23,7 +23,7 @@ import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from reset_hold import reset_holds, hold
-from common import VPI_DIR, build_vpi_timer
+from common import RESET_CYCLES, VPI_DIR, build_vpi_timer, warmup_vectors
 from perf_control import write_report
 
 _SCRIPT_DIR   = os.path.dirname(os.path.abspath(__file__))
@@ -282,6 +282,34 @@ def parse_iwls_ports(v_file: str):
     return module_name, port_decls, flat_inputs, flat_outputs, clock_idx, clock_port_name
 
 
+def clock_inputs(v_file: str) -> list:
+    """Every input that clocks a flop directly, the main clock (the one with most flops) first.
+
+    All simulators ask here, so they agree on the clocks. ac97_ctrl, mem_ctrl, usb_funct and vga_lcd have two; the
+    benchmarks drive them all together, one full cycle per vector. Driven like data, a second clock would rise in the
+    same step as the data changes, and what its flops then store is not defined."""
+    _, _, flat_inputs, _, clock_idx, main = parse_iwls_ports(v_file)
+    if clock_idx == -1:
+        return []
+    with open(v_file, 'r', encoding='utf-8') as f:
+        used = set(re.findall(r'\.(?:CK|CLK)\s*\(\s*([^\s)]+)\s*\)', f.read()))
+    return [main] + [name for name in flat_inputs if name in used and name != main]
+
+
+def physical_rows(logical: list, clock_idxs: list) -> list:
+    """Each logical vector as two rows, clocks low then high (one row without a clock)."""
+    if not clock_idxs:
+        return logical
+    rows = []
+    for vec in logical:
+        for level in (0, 1):
+            row = list(vec)
+            for i in clock_idxs:
+                row[i] = level
+            rows.append(row)
+    return rows
+
+
 def find_reset_port(flat_inputs: list):
     """
     Identify reset port index, port name, and whether it is active-low.
@@ -305,7 +333,7 @@ def find_reset_port(flat_inputs: list):
 # ---------------------------------------------------------------------------
 
 def generate_icarus_tb_iwls(v_file: str, tb_file: str, measured: int, vector_file: str,
-                             use_vpi_timer: bool = True):
+                             use_vpi_timer: bool = True, untimed: int = 0):
     module_name, port_decls, flat_inputs, flat_outputs, clock_idx, clock_port_name = parse_iwls_ports(v_file)
 
     tb = []
@@ -327,7 +355,7 @@ def generate_icarus_tb_iwls(v_file: str, tb_file: str, measured: int, vector_fil
             tb.append(f"    wire {name};\n")
 
     total_inputs = len(flat_inputs)
-    tb.append(f"    reg [{total_inputs-1}:0] test_vectors [0:{measured-1}];\n")
+    tb.append(f"    reg [{total_inputs-1}:0] test_vectors [0:{untimed + measured - 1}];\n")
     tb.append("    integer i;\n\n")
 
     # Instantiate DUT
@@ -343,16 +371,23 @@ def generate_icarus_tb_iwls(v_file: str, tb_file: str, measured: int, vector_fil
     # Initialise all regs to 0
     for name, msb, lsb in port_decls['inputs']:
         tb.append(f"        {name} = 0;\n")
-    # reset asserted through the warm-up; the measured vectors hold it deasserted
-    for i, v in reset_holds(v_file, flat_inputs).items():
+    # one step with reset off, so that asserting it is a change every simulator sees (an asynchronous
+    # reset that is active from the start gives Verilator no edge); asserted through the warm-up
+    holds = reset_holds(v_file, flat_inputs)
+    if holds:
+        for i, v in holds.items():
+            tb.append(f"        {flat_inputs[i]} = 1'b{v};\n")
+        tb.append("        #1;\n")
+    for i, v in holds.items():
         tb.append(f"        {flat_inputs[i]} = 1'b{1 - v};\n")
 
     # 50-cycle warmup: flush DFF state
     tb.append("        // 50-cycle warmup: flush DFF state (reset asserted)\n")
-    tb.append("        repeat (50) begin\n")
-    if clock_port_name:
-        tb.append(f"            {clock_port_name} = 0; #1;\n")
-        tb.append(f"            {clock_port_name} = 1; #1;\n")
+    tb.append(f"        repeat ({RESET_CYCLES}) begin\n")
+    clocks = clock_inputs(v_file)
+    if clocks:
+        for level in (0, 1):
+            tb.append("            " + " ".join(f"{c} = {level};" for c in clocks) + " #1;\n")
     else:
         tb.append("            #1;\n")
     tb.append("        end\n\n")
@@ -360,15 +395,20 @@ def generate_icarus_tb_iwls(v_file: str, tb_file: str, measured: int, vector_fil
     # Load vectors
     tb.append(f'        $readmemb("{v_path_str}", test_vectors);\n')
 
+    def drive(first, last):
+        tb.append(f"        for (i = {first}; i < {last}; i = i + 1) begin\n")
+        for idx, bit_name in enumerate(flat_inputs):
+            tb.append(f"            {bit_name} = test_vectors[i][{idx}];\n")
+        tb.append("            #1;\n")
+        tb.append("        end\n")
+
+    if untimed:
+        drive(0, untimed)
     # Timer start
     if use_vpi_timer:
         tb.append("        $start_timer();\n")
 
-    tb.append(f"        for (i = 0; i < {measured}; i = i + 1) begin\n")
-    for idx, bit_name in enumerate(flat_inputs):
-        tb.append(f"            {bit_name} = test_vectors[i][{idx}];\n")
-    tb.append("            #1;\n")
-    tb.append("        end\n")
+    drive(untimed, untimed + measured)
 
     # Timer stop
     if use_vpi_timer:
@@ -402,26 +442,15 @@ def run_icarus_harness_iwls(v_file: str, vectors: int, warmup: int,
     try:
         module_name, port_decls, flat_inputs, flat_outputs, clock_idx, clock_port_name = parse_iwls_ports(v_file)
         logical_count = max(vectors - warmup, 1)
-        file_size_kb = os.path.getsize(v_file) / 1024.0
-        if file_size_kb > 4000:
-            logical_count = min(logical_count, 1000)
 
         rng = random.Random(42)
         holds = reset_holds(v_file, flat_inputs)   # reset is held deasserted, never randomized
-        physical_vectors = []
-        for _ in range(logical_count):
-            base_vec = hold([rng.randint(0, 1) for _ in range(len(flat_inputs))], holds)
-            if clock_idx != -1:
-                setup = list(base_vec)
-                setup[clock_idx] = 0
-                trigger = list(base_vec)
-                trigger[clock_idx] = 1
-                physical_vectors.append(setup)
-                physical_vectors.append(trigger)
-            else:
-                physical_vectors.append(base_vec)
+        measured_raw = [[rng.randint(0, 1) for _ in range(len(flat_inputs))] for _ in range(logical_count)]
+        logical = [hold(vec, holds) for vec in warmup_vectors(len(flat_inputs), warmup) + measured_raw]
+        physical_vectors = physical_rows(logical, [flat_inputs.index(c) for c in clock_inputs(v_file)])
 
-        measured = len(physical_vectors)
+        untimed = warmup * (2 if clock_idx != -1 else 1)
+        measured = len(physical_vectors) - untimed
 
         # $readmemb numbers bits from the right and the testbench reads test_vectors[i][idx], so bit idx is
         # written at position len-1-idx (left to right, the clock and reset landed on the mirrored input)
@@ -429,7 +458,7 @@ def run_icarus_harness_iwls(v_file: str, vectors: int, warmup: int,
             for vec in physical_vectors:
                 f.write("".join(str(v) for v in reversed(vec)) + "\n")
 
-        generate_icarus_tb_iwls(v_file, tb_file, measured, vector_file, use_vpi_timer=use_vpi)
+        generate_icarus_tb_iwls(v_file, tb_file, measured, vector_file, use_vpi_timer=use_vpi, untimed=untimed)
 
         # Compile with iverilog
         t_comp_start = time.perf_counter_ns()
@@ -538,7 +567,7 @@ def cpp_ident(name: str) -> str:
 
 
 def generate_verilator_tb_iwls(v_file: str, tb_file: str, module_name: str, port_decls: dict,
-                               flat_inputs: list, clock_port_name: str, use_perf: bool = False):
+                               flat_inputs: list, clock_port_name: str, use_perf: bool = False, untimed: int = 0):
     tb = [
         f'#include "V{module_name}.h"',
         '#include "verilated.h"',
@@ -589,29 +618,32 @@ def generate_verilator_tb_iwls(v_file: str, tb_file: str, module_name: str, port
     for name, msb, lsb in port_decls['inputs']:
         c_name = cpp_ident(name)
         tb.append(f'    vl_clear(top->{c_name});')
-    # reset asserted through the warm-up; the measured vectors hold it deasserted
-    for i, v in reset_holds(v_file, flat_inputs).items():
-        nm = flat_inputs[i]
-        if '[' in nm:   # bit of a bus
-            base, bit = nm.split('[')[0].strip(), int(nm.split('[')[1].rstrip(']'))
-            if v == 0:
-                tb.append(f'    top->{cpp_ident(base)} |= (1ULL << {bit});')
-        else:
-            tb.append(f'    top->{cpp_ident(nm)} = {1 - v};')
+    # one step with reset off, then asserted through the warm-up, as in the Icarus testbench
+    holds = reset_holds(v_file, flat_inputs)
 
-    c_clock_name = cpp_ident(clock_port_name) if clock_port_name else ""
-    tb.append('    for (int w = 0; w < 50; ++w) {')
-    if clock_port_name:
-        tb.append(f'        top->{c_clock_name} = 0;')
-        tb.append('        top->eval();')
-        tb.append(f'        top->{c_clock_name} = 1;')
-        tb.append('        top->eval();')
+    def set_resets(active):
+        for i, v in holds.items():
+            assert '[' not in flat_inputs[i], "a reset inside a bus is not handled"
+            tb.append(f'    top->{cpp_ident(flat_inputs[i])} = {1 - v if active else v};')
+
+    def set_clocks(level, indent):
+        tb.extend(f'{indent}top->{cpp_ident(c)} = {level};' for c in clocks)
+        tb.append(f'{indent}top->eval();')
+
+    clocks = clock_inputs(v_file)
+    if holds:
+        set_resets(False)
+        tb.append('    top->eval();')
+        set_resets(True)
+    tb.append(f'    for (int w = 0; w < {RESET_CYCLES}; ++w) {{')
+    if clocks:
+        set_clocks(0, '        ')
+        set_clocks(1, '        ')
     else:
         tb.append('        top->eval();')
     tb.append('    }')
-    if clock_port_name:
-        tb.append(f'    top->{c_clock_name} = 0;')
-        tb.append('    top->eval();')
+    if clocks:
+        set_clocks(0, '    ')
 
     tb.append('    // Pre-parse vectors into typed binary structs outside the timed loop')
     tb.append('    struct SimVector {')
@@ -644,16 +676,25 @@ def generate_verilator_tb_iwls(v_file: str, tb_file: str, module_name: str, port
             tb.append(f"        sv.{c_name} = vec[{offset}] - '0';")
     tb.append('    }')
 
+    drive = []
+    for n, _, _ in port_decls['inputs']:
+        c_name = cpp_ident(n)
+        drive.append(f'        top->{c_name} = sv.{c_name};')
+    if untimed:
+        tb.append(f'    for (size_t i = 0; i < {untimed}; ++i) {{')
+        tb.append('        const SimVector& sv = sim_vectors[i];')
+        tb.extend(drive)
+        tb.append('        top->eval();')
+        tb.append('    }')
+
     if use_perf:
         tb.append('    int fd = open("/tmp/rx_perf_ctrl", O_WRONLY | O_NONBLOCK);')
         tb.append('    if (fd >= 0) { write(fd, "enable\\n", 7); close(fd); }')
 
     tb.append('    auto start = std::chrono::high_resolution_clock::now();')
-    tb.append('    for (size_t i = 0; i < sim_vectors.size(); ++i) {')
+    tb.append(f'    for (size_t i = {untimed}; i < sim_vectors.size(); ++i) {{')
     tb.append('        const SimVector& sv = sim_vectors[i];')
-    for n, _, _ in port_decls['inputs']:
-        c_name = cpp_ident(n)
-        tb.append(f'        top->{c_name} = sv.{c_name};')
+    tb.extend(drive)
     tb.append('        top->eval();')
     tb.append('    }')
     tb.append('    auto end = std::chrono::high_resolution_clock::now();')
@@ -693,26 +734,18 @@ def run_verilator_harness_iwls(v_file: str, vectors: int, warmup: int,
 
         rng = random.Random(42)
         holds = reset_holds(v_file, flat_inputs)   # reset is held deasserted, never randomized
-        physical_vectors = []
-        for _ in range(logical_count):
-            base_vec = hold([rng.randint(0, 1) for _ in range(len(flat_inputs))], holds)
-            if clock_idx != -1:
-                setup = list(base_vec)
-                setup[clock_idx] = 0
-                trigger = list(base_vec)
-                trigger[clock_idx] = 1
-                physical_vectors.append(setup)
-                physical_vectors.append(trigger)
-            else:
-                physical_vectors.append(base_vec)
+        measured_raw = [[rng.randint(0, 1) for _ in range(len(flat_inputs))] for _ in range(logical_count)]
+        logical = [hold(vec, holds) for vec in warmup_vectors(len(flat_inputs), warmup) + measured_raw]
+        physical_vectors = physical_rows(logical, [flat_inputs.index(c) for c in clock_inputs(v_file)])
 
-        measured = len(physical_vectors)
+        untimed = warmup * (2 if clock_idx != -1 else 1)
+        measured = len(physical_vectors) - untimed
 
         with open(vector_file, 'w', encoding='utf-8') as f:
             for vec in physical_vectors:
                 f.write("".join(str(v) for v in vec) + "\n")
 
-        generate_verilator_tb_iwls(v_file, tb_file, module_name, port_decls, flat_inputs, clock_port_name, use_perf=use_perf)
+        generate_verilator_tb_iwls(v_file, tb_file, module_name, port_decls, flat_inputs, clock_port_name, use_perf=use_perf, untimed=untimed)
 
         t_comp_start = time.perf_counter_ns()
         gsclib_path = verilator_gsclib(gsclib_path, base_path + "_iwls_verilator_gsclib.v")

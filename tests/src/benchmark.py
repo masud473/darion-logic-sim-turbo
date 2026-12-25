@@ -11,8 +11,8 @@ Methodology:
   - Engine / Reactor: identical warmup_vectors run untimed via batch_toggle
     before the timed window. GC is disabled during measurement. Timing covers
     only the core simulation loop, making all engines directly comparable.
-  - Icarus Verilog: Python generates the identical random vectors (seed=42,
-    skipping warmup), writes them to a file loaded via $readmemb in the
+  - Icarus Verilog: Python generates the identical random vectors (seed=42; only the
+    last warm-up vector is driven, untimed), writes them to a file loaded via $readmemb in the
     testbench. A custom VPI module (vpi_timer.c / vpi_timer.vpi) injects
     $start_timer() / $stop_timer() system tasks using Windows
     QueryPerformanceCounter directly inside the simulation. The timer fires
@@ -82,9 +82,10 @@ def parse_verilog_ports(v_file: str):
 
 
 def generate_icarus_tb(v_file: str, tb_file: str, vectors: int, warmup: int,
-                       vector_file: str, use_vpi_timer: bool = True):
+                       vector_file: str, use_vpi_timer: bool = True, untimed: int = 0):
     """
-    Generates a Verilog testbench that reads identical Python-generated vectors.
+    Generates a Verilog testbench that reads identical Python-generated vectors. The first `untimed`
+    rows of the file are driven before the timer starts.
 
     When use_vpi_timer=True the testbench calls $start_timer() *after* $readmemb
     (all disk I/O done) and $stop_timer() *after* the simulation loop, so only
@@ -105,7 +106,7 @@ def generate_icarus_tb(v_file: str, tb_file: str, vectors: int, warmup: int,
 
     # Packed vector store loaded from file
     total_inputs = len(inputs)
-    tb.append(f"    reg [{total_inputs-1}:0] test_vectors [0:{measured-1}];\n")
+    tb.append(f"    reg [{total_inputs-1}:0] test_vectors [0:{untimed + measured - 1}];\n")
     tb.append("    integer i;\n\n")
 
     # Instantiate UUT
@@ -120,16 +121,21 @@ def generate_icarus_tb(v_file: str, tb_file: str, vectors: int, warmup: int,
     # Load identical vectors (disk I/O happens here, before the timer starts)
     tb.append(f"        $readmemb(\"{v_path_str}\", test_vectors);\n")
 
+    def drive(first, last):
+        tb.append(f"        for (i = {first}; i < {last}; i = i + 1) begin\n")
+        for idx, inp in enumerate(inputs):
+            port_name = inp.split()[-1]
+            tb.append(f"            {port_name} = test_vectors[i][{idx}];\n")
+        tb.append("            #1;\n")
+        tb.append("        end\n")
+
+    if untimed:
+        drive(0, untimed)
     # --- VPI inner-loop timer: starts AFTER $readmemb, BEFORE the sim loop ---
     if use_vpi_timer:
         tb.append("        $start_timer();\n")
 
-    tb.append(f"        for (i = 0; i < {measured}; i = i + 1) begin\n")
-    for idx, inp in enumerate(inputs):
-        port_name = inp.split()[-1]
-        tb.append(f"            {port_name} = test_vectors[i][{idx}];\n")
-    tb.append("            #1;\n")
-    tb.append("        end\n")
+    drive(untimed, untimed + measured)
 
     # --- VPI inner-loop timer: stops AFTER the loop, BEFORE $finish ---
     if use_vpi_timer:
@@ -182,7 +188,10 @@ def run_icarus_harness(v_file: str, vectors: int, warmup: int, use_perf: bool = 
         # 1. Generate identical vector dataset using Python's PRNG (seed=42)
         rng = random.Random(42)
         all_vecs = [[rng.randint(0, 1) for _ in range(len(inputs))] for _ in range(vectors)]
-        measured_vecs = all_vecs[warmup:warmup + measured]
+        # The state of a combinational circuit is its last vector, so one warm-up vector puts the
+        # simulator where Darion is after all of them (without it Icarus starts the timed loop from X).
+        untimed = min(warmup, 1)
+        measured_vecs = all_vecs[warmup - untimed:warmup + measured]
 
         # 2. Write measured (post-warmup) vectors as packed binary strings
         with open(vector_file, 'w', encoding='utf-8') as f:
@@ -193,7 +202,7 @@ def run_icarus_harness(v_file: str, vectors: int, warmup: int, use_perf: bool = 
 
         # 3. Generate testbench — injects VPI $start_timer/$stop_timer when available
         generate_icarus_tb(v_file, tb_file, vectors, warmup, vector_file,
-                           use_vpi_timer=use_vpi)
+                           use_vpi_timer=use_vpi, untimed=untimed)
 
         # 4. Compilation (iverilog)
         t_comp_start = time.perf_counter_ns()
@@ -291,7 +300,7 @@ def run_icarus_harness(v_file: str, vectors: int, warmup: int, use_perf: bool = 
 # 2. VERILATOR HARNESS RUNNER
 # ===========================================================================
 
-def generate_verilator_tb(v_file: str, tb_file: str, module_name: str, inputs: list, use_perf: bool = False):
+def generate_verilator_tb(v_file: str, tb_file: str, module_name: str, inputs: list, use_perf: bool = False, untimed: int = 0):
     tb = []
     tb.append(f'#include "V{module_name}.h"')
     tb.append('#include "verilated.h"')
@@ -313,21 +322,35 @@ def generate_verilator_tb(v_file: str, tb_file: str, module_name: str, inputs: l
     tb.append('    while(std::getline(infile, line)) {')
     tb.append('        vectors.push_back(line);')
     tb.append('    }')
-    
+
+    # the text is turned into port values here, outside the timed loop, as Darion and Icarus do
+    ports = [inp.split()[-1] for inp in inputs]
+    tb.append('    struct SimVector {')
+    for port in ports:
+        tb.append(f'        std::decay_t<decltype(top->{port})> {port};')
+    tb.append('    };')
+    tb.append('    std::vector<SimVector> sim_vectors(vectors.size());')
+    tb.append('    for (size_t i = 0; i < vectors.size(); ++i) {')
+    for idx, port in enumerate(ports):
+        tb.append(f"        sim_vectors[i].{port} = vectors[i][{idx}] - '0';")
+    tb.append('    }')
+
+    def drive(first, last):
+        tb.append(f'    for (size_t i = {first}; i < {last}; ++i) {{')
+        tb.append('        const SimVector& sv = sim_vectors[i];')
+        for port in ports:
+            tb.append(f'        top->{port} = sv.{port};')
+        tb.append('        top->eval();')
+        tb.append('    }')
+
+    if untimed:
+        drive(0, untimed)
     if use_perf:
         tb.append('    int fd = open("/tmp/rx_perf_ctrl", O_WRONLY | O_NONBLOCK);')
         tb.append('    if (fd >= 0) { write(fd, "enable\\n", 7); close(fd); }')
 
     tb.append('    auto start = std::chrono::high_resolution_clock::now();')
-    tb.append('    for (size_t i = 0; i < vectors.size(); ++i) {')
-    tb.append('        const std::string& vec = vectors[i];')
-    
-    for idx, inp in enumerate(inputs):
-        port_name = inp.split()[-1]
-        tb.append(f'        top->{port_name} = vec[{idx}] - \'0\';')
-    
-    tb.append('        top->eval();')
-    tb.append('    }')
+    drive(untimed, 'sim_vectors.size()')
     tb.append('    auto end = std::chrono::high_resolution_clock::now();')
 
     if use_perf:
@@ -360,14 +383,17 @@ def run_verilator_harness(v_file: str, vectors: int, warmup: int, use_perf: bool
 
         rng = random.Random(42)
         all_vecs = [[rng.randint(0, 1) for _ in range(len(inputs))] for _ in range(vectors)]
-        measured_vecs = all_vecs[warmup:warmup + measured]
+        # The state of a combinational circuit is its last vector, so one warm-up vector puts the
+        # simulator where Darion is after all of them (without it Icarus starts the timed loop from X).
+        untimed = min(warmup, 1)
+        measured_vecs = all_vecs[warmup - untimed:warmup + measured]
 
         with open(vector_file, 'w', encoding='utf-8') as f:
             for vec in measured_vecs:
                 bin_str = "".join(str(v) for v in vec)
                 f.write(bin_str + "\n")
 
-        generate_verilator_tb(v_file, tb_file, module_name, inputs, use_perf=use_perf)
+        generate_verilator_tb(v_file, tb_file, module_name, inputs, use_perf=use_perf, untimed=untimed)
 
         t_comp_start = time.perf_counter_ns()
         comp_cmd = ["verilator", "-O3", "-Wno-fatal", "--cc", v_file, "--exe", tb_file, "--top-module", module_name, "--Mdir", obj_dir]

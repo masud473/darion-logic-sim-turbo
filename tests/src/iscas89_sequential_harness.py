@@ -34,7 +34,7 @@ sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _TESTS_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
 
-from common import VPI_DIR, build_vpi_timer, gate_flops_on, with_gate_flops
+from common import RESET_CYCLES, VPI_DIR, build_vpi_timer, gate_flops_on, warmup_vectors, with_gate_flops
 from perf_control import write_report   # tests/src is on sys.path (above)
 
 def parse_verilog_ports_89(v_file: str):
@@ -89,7 +89,7 @@ def _find_clock_idx(inputs: list) -> int:
 
 def generate_icarus_tb_89(v_file: str, tb_file: str,
                            measured: int, vector_file: str,
-                           use_vpi_timer: bool = True):
+                           use_vpi_timer: bool = True, untimed: int = 0):
     """
     Generate a Verilog testbench for ISCAS89 sequential circuits.
 
@@ -131,7 +131,7 @@ def generate_icarus_tb_89(v_file: str, tb_file: str,
         tb.append(f"    wire {outp};\n")
 
     total_inputs = len(inputs)
-    tb.append(f"    reg [{total_inputs-1}:0] test_vectors [0:{measured-1}];\n")
+    tb.append(f"    reg [{total_inputs-1}:0] test_vectors [0:{untimed + measured - 1}];\n")
     tb.append("    integer i;\n\n")
 
     # Instantiate DUT
@@ -149,7 +149,7 @@ def generate_icarus_tb_89(v_file: str, tb_file: str,
     for inp in inputs:
         tb.append(f"        {inp} = 0;\n")
     tb.append("        // 50-cycle warmup: flush DFF state\n")
-    tb.append("        repeat (50) begin\n")
+    tb.append(f"        repeat ({RESET_CYCLES}) begin\n")
     if clock_idx != -1:
         clk_name = inputs[clock_idx]
         tb.append(f"            {clk_name} = 0; #1;\n")
@@ -161,15 +161,20 @@ def generate_icarus_tb_89(v_file: str, tb_file: str,
     # Load measured vectors (disk I/O happens here, before the timer)
     tb.append(f'        $readmemb("{v_path_str}", test_vectors);\n')
 
+    def drive(first, last):
+        tb.append(f"        for (i = {first}; i < {last}; i = i + 1) begin\n")
+        for idx, inp in enumerate(inputs):
+            tb.append(f"            {inp} = test_vectors[i][{idx}];\n")
+        tb.append("            #1;\n")
+        tb.append("        end\n")
+
+    if untimed:
+        drive(0, untimed)
     # VPI timer starts AFTER $readmemb
     if use_vpi_timer:
         tb.append("        $start_timer();\n")
 
-    tb.append(f"        for (i = 0; i < {measured}; i = i + 1) begin\n")
-    for idx, inp in enumerate(inputs):
-        tb.append(f"            {inp} = test_vectors[i][{idx}];\n")
-    tb.append("            #1;\n")
-    tb.append("        end\n")
+    drive(untimed, untimed + measured)
 
     # VPI timer stops AFTER loop
     if use_vpi_timer:
@@ -255,8 +260,8 @@ def run_icarus_harness_89(v_file: str, vectors: int, warmup: int, use_perf: bool
         rng = random.Random(42)
 
         physical_vectors = []
-        for _ in range(logical_count):
-            base_vec = [rng.randint(0, 1) for _ in range(len(inputs))]
+        measured_raw = [[rng.randint(0, 1) for _ in range(len(inputs))] for _ in range(logical_count)]
+        for base_vec in warmup_vectors(len(inputs), warmup) + measured_raw:
 
             if clock_idx != -1:
                 setup = list(base_vec)
@@ -268,7 +273,8 @@ def run_icarus_harness_89(v_file: str, vectors: int, warmup: int, use_perf: bool
             else:
                 physical_vectors.append(base_vec)
 
-        measured = len(physical_vectors)
+        untimed = warmup * (2 if clock_idx != -1 else 1)
+        measured = len(physical_vectors) - untimed
 
         # Write packed binary vector file (rightmost bit = inputs[0])
         with open(vector_file, 'w', encoding='utf-8') as f:
@@ -278,7 +284,7 @@ def run_icarus_harness_89(v_file: str, vectors: int, warmup: int, use_perf: bool
 
         # ── Generate testbench ────────────────────────────────────────────────
         generate_icarus_tb_89(v_file, tb_file, measured, vector_file,
-                               use_vpi_timer=use_vpi)
+                               use_vpi_timer=use_vpi, untimed=untimed)
 
         # ── Compile ───────────────────────────────────────────────────────────
         t_comp_start = time.perf_counter_ns()
@@ -378,7 +384,7 @@ def run_icarus_harness_89(v_file: str, vectors: int, warmup: int, use_perf: bool
 # Verilator harness runner
 # ---------------------------------------------------------------------------
 
-def generate_verilator_tb_89(v_file: str, tb_file: str, module_name: str, inputs: list, clock_idx: int, use_perf: bool = False):
+def generate_verilator_tb_89(v_file: str, tb_file: str, module_name: str, inputs: list, clock_idx: int, use_perf: bool = False, untimed: int = 0):
     clk_name = inputs[clock_idx].split()[-1] if clock_idx != -1 else ""
     tb = [
         f'#include "V{module_name}.h"',
@@ -406,7 +412,7 @@ def generate_verilator_tb_89(v_file: str, tb_file: str, module_name: str, inputs
     for inp in inputs:
         p = inp.split()[-1]
         tb.append(f'    top->{p} = 0;')
-    tb.append('    for (int w = 0; w < 50; ++w) {')
+    tb.append(f'    for (int w = 0; w < {RESET_CYCLES}; ++w) {{')
     if clk_name:
         tb.append(f'        top->{clk_name} = 0;')
         tb.append('        top->eval();')
@@ -438,16 +444,25 @@ def generate_verilator_tb_89(v_file: str, tb_file: str, module_name: str, inputs
         tb.append(f"        sv.{p} = vec[{idx}] - '0';")
     tb.append('    }')
 
+    drive = []
+    for inp in inputs:
+        p = inp.split()[-1]
+        drive.append(f'        top->{p} = sv.{p};')
+    if untimed:
+        tb.append(f'    for (size_t i = 0; i < {untimed}; ++i) {{')
+        tb.append('        const SimVector& sv = sim_vectors[i];')
+        tb.extend(drive)
+        tb.append('        top->eval();')
+        tb.append('    }')
+
     if use_perf:
         tb.append('    int fd = open("/tmp/rx_perf_ctrl", O_WRONLY | O_NONBLOCK);')
         tb.append('    if (fd >= 0) { write(fd, "enable\\n", 7); close(fd); }')
 
     tb.append('    auto start = std::chrono::high_resolution_clock::now();')
-    tb.append('    for (size_t i = 0; i < sim_vectors.size(); ++i) {')
+    tb.append(f'    for (size_t i = {untimed}; i < sim_vectors.size(); ++i) {{')
     tb.append('        const SimVector& sv = sim_vectors[i];')
-    for inp in inputs:
-        p = inp.split()[-1]
-        tb.append(f'        top->{p} = sv.{p};')
+    tb.extend(drive)
     tb.append('        top->eval();')
     tb.append('    }')
     tb.append('    auto end = std::chrono::high_resolution_clock::now();')
@@ -486,8 +501,8 @@ def run_verilator_harness_89(v_file: str, vectors: int, warmup: int, use_perf: b
         rng = random.Random(42)
 
         physical_vectors = []
-        for _ in range(logical_count):
-            base_vec = [rng.randint(0, 1) for _ in range(len(inputs))]
+        measured_raw = [[rng.randint(0, 1) for _ in range(len(inputs))] for _ in range(logical_count)]
+        for base_vec in warmup_vectors(len(inputs), warmup) + measured_raw:
             if clock_idx != -1:
                 setup = list(base_vec)
                 setup[clock_idx] = 0
@@ -498,7 +513,8 @@ def run_verilator_harness_89(v_file: str, vectors: int, warmup: int, use_perf: b
             else:
                 physical_vectors.append(base_vec)
 
-        measured = len(physical_vectors)
+        untimed = warmup * (2 if clock_idx != -1 else 1)
+        measured = len(physical_vectors) - untimed
 
         with open(vector_file, 'w', encoding='utf-8') as f:
             for vec in physical_vectors:
@@ -527,7 +543,7 @@ def run_verilator_harness_89(v_file: str, vectors: int, warmup: int, use_perf: b
                 )
             sources.append(dff_helper)
 
-        generate_verilator_tb_89(v_file, tb_file, module_name, inputs, clock_idx, use_perf=use_perf)
+        generate_verilator_tb_89(v_file, tb_file, module_name, inputs, clock_idx, use_perf=use_perf, untimed=untimed)
 
         t_comp_start = time.perf_counter_ns()
         comp_cmd = ["verilator", "-O3", "-Wno-fatal", "--cc"] + sources + [

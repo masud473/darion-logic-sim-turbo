@@ -1,5 +1,6 @@
 """Small helpers shared by the scripts in tests/src/: finding netlists, telling the suites apart, the Icarus timer."""
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -38,6 +39,15 @@ def with_gate_flops(netlist: str) -> str:
         for name in sorted(set(re.findall(r'^\s*(dff)\s', netlist, re.MULTILINE | re.IGNORECASE))):
             netlist += "\n" + _GATE_DFF.format(name=name) + "\n"
     return netlist
+
+
+RESET_CYCLES = 50   # clocked suites: cycles with reset active before anything else, in every simulator
+
+
+def warmup_vectors(inputs: int, count: int) -> list:
+    """The untimed vectors every simulator gets before the timed ones, so that all start from the same state."""
+    rng = random.Random(1337)
+    return [[rng.randint(0, 1) for _ in range(inputs)] for _ in range(count)]
 
 
 def resolve_path(target: str) -> str:

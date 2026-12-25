@@ -1,13 +1,14 @@
 """What benchmark_89.py and benchmark_iwls.py share: turning vectors into clocked batches and timing them.
 
 A subclass builds self.circuit, self.input_vars and self.output_objects from its netlist format and finds the clock
-(_find_clock_var). Everything measured happens here, so both suites are timed the same way."""
+(_find_clock_var, and _clock_vars when it can have several). Everything measured happens here, so both suites are timed the same way."""
 import asyncio
 import gc
 import os
 import random
 import shutil
 
+from common import RESET_CYCLES, warmup_vectors
 from perf_control import send_perf_ctrl, start_perf, write_report
 from reset_hold import hold
 
@@ -20,6 +21,11 @@ class SequentialRunner:
                 node.value = value
                 if hasattr(self.circuit, 'toggle'):
                     self.circuit.toggle(node if (self.is_oop or not self.is_reactor) else node.location, value)
+
+    def _clock_vars(self) -> list:
+        """Every input that is a clock, the main one first; empty without a clock."""
+        main = self._find_clock_var()
+        return [] if main is None else [main]
 
     def _reset_holds(self) -> dict:
         """{index into input_vars: deasserted value} for every reset input; none unless a suite says so."""
@@ -34,9 +40,9 @@ class SequentialRunner:
 
     def build_batches(self, raw_logical_vectors):
         """Logical vectors -> (pin, value) batches, using where each input sits after optimize(). With a clock, each
-        vector gives two batches: clock low, then clock high."""
+        vector gives two batches: all clocks low, then all clocks high."""
         batches = []
-        clock_var = self._find_clock_var()
+        clocks = self._clock_vars()
         is_oop = self.is_oop or (self.mode == "reactor_oop")
         has_c1 = getattr(self, 'const_1_node', None) is not None
         has_c0 = getattr(self, 'const_0_node', None) is not None
@@ -47,16 +53,17 @@ class SequentialRunner:
                 val = self.const.HIGH if bit_val else self.const.LOW
                 base.append((var_node if is_oop else var_node.location, val))
 
-            if clock_var is not None:
-                clk_target = clock_var if is_oop else clock_var.location
-                setup = [(item, self.const.LOW if item == clk_target else val) for item, val in base]
+            if clocks:
+                clk_targets = {id(c) if is_oop else c.location for c in clocks}
+                is_clock = (lambda item: id(item) in clk_targets) if is_oop else clk_targets.__contains__
+                setup = [(item, self.const.LOW if is_clock(item) else val) for item, val in base]
                 if has_c1:
                     setup.append((self.const_1_node if is_oop else self.const_1_node.location, self.const.HIGH))
                 if has_c0:
                     setup.append((self.const_0_node if is_oop else self.const_0_node.location, self.const.LOW))
                 batches.append(setup)
 
-                trigger = [(item, self.const.HIGH if item == clk_target else val) for item, val in base]
+                trigger = [(item, self.const.HIGH if is_clock(item) else val) for item, val in base]
                 if has_c1:
                     trigger.append((self.const_1_node if is_oop else self.const_1_node.location, self.const.HIGH))
                 if has_c0:
@@ -72,21 +79,22 @@ class SequentialRunner:
 
         return batches
 
-    def build_reset_batches(self, count=50):
+    def build_reset_batches(self, count=2 * RESET_CYCLES):
+        """count half cycles with reset asserted, after one step with reset off (see generate_icarus_tb_iwls)."""
         batches = []
-        clock_var = self._find_clock_var()
+        clocks = self._clock_vars()
         is_oop = self.is_oop or (self.mode == "reactor_oop")
         has_c1 = getattr(self, 'const_1_node', None) is not None
         has_c0 = getattr(self, 'const_0_node', None) is not None
 
         holds = self._reset_holds()
-        for i in range(count):
+        for i in range(-1 if holds else 0, count):
             batch = []
             for k, var_node in enumerate(self.input_vars):
-                if var_node is clock_var:
-                    val = self.const.HIGH if (i % 2 == 1) else self.const.LOW
-                elif k in holds:   # reset asserted through the flush
-                    val = self.const.LOW if holds[k] else self.const.HIGH
+                if any(var_node is c for c in clocks):
+                    val = self.const.HIGH if (i > 0 and i % 2 == 1) else self.const.LOW
+                elif k in holds:
+                    val = self.const.HIGH if bool(holds[k]) == (i < 0) else self.const.LOW
                 else:
                     val = self.const.LOW
                 batch.append((var_node if is_oop else var_node.location, val))
@@ -129,11 +137,7 @@ class SequentialRunner:
 
         warmup_raw = []
         if warmup > 0:
-            warmup_rng = random.Random(1337)
-            warmup_raw = [
-                hold([warmup_rng.randint(0, 1) for _ in range(len(self.input_vars))], holds)
-                for _ in range(warmup)
-            ]
+            warmup_raw = [hold(vec, holds) for vec in warmup_vectors(len(self.input_vars), warmup)]
 
         batch_size = (
             len(self.input_vars)
@@ -171,8 +175,7 @@ class SequentialRunner:
             self.circuit.simulate(self.const.SIMULATE)
             self.const.set_MODE(self.const.SIMULATE)
 
-            reset_cnt = 2 if self.mode == 'engine' else 50
-            reset_batches = self.build_reset_batches(reset_cnt)
+            reset_batches = self.build_reset_batches()
             if reset_batches:
                 flat_reset_batches = self.flatten_batches(reset_batches)
                 if flat_reset_batches:
@@ -239,7 +242,7 @@ class SequentialRunner:
                     sim_mode="compile", **self._extra_args()
                 )
 
-                reset_batches = sweep_runner.build_reset_batches(50)
+                reset_batches = sweep_runner.build_reset_batches()
                 sweep_warmup_batches = sweep_runner.build_batches(warmup_raw)
                 sweep_measured_batches = sweep_runner.build_batches(measured_raw)
 

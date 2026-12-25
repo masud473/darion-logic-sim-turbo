@@ -3,6 +3,39 @@
 What changed, newest first. Each entry also says what was left out on purpose and what is still open.
 Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
 
+## 2026-12-25: Benchmark scripts fixed, all speed tables rerun
+
+The benchmark scripts did not always give every simulator the same job. They are fixed, and all 88 circuits were measured again (`Benchmark/master_test.md`). The engine did not change, and `propagate` takes about the same time per vector as in October.
+
+### Issues and fixes
+
+| Issue | Effect | Fix |
+|---|---|---|
+| Icarus's input file was mirrored (ITC99, OpenCores, DMA) | Icarus saw about a quarter of the clock edges and looked too fast | The script was fixed on 2026-12-20; the stored tables are now redone |
+| Darion ran `usb_funct` on the wrong clock | It had too little work, so its speed there was false | All simulators find the clocks with the same function |
+| The second clock of `ac97_ctrl`, `mem_ctrl`, `usb_funct` and `vga_lcd` was random data | Simulators could disagree | All clocks run together, one cycle per vector |
+| The simulators started the timed part from different states | Not the same job | Same warm-up for all |
+| Reset was on from the very start | Verilator never saw it switch on; one `mem_ctrl` output was wrong | Reset is off for one step first |
+| Verilator read text while it was timed (ISCAS85, EPFL) | Little | Text is read before the timer starts |
+| Icarus ran 1,000 vectors on the four largest circuits, scaled up | An estimate instead of a measurement | It runs all of them |
+| Pure Python times of ISCAS89 were scaled up twice | 100 to 1,100 times too high | Scaled once |
+
+### Result
+- **Check:** on all 89 circuits every simulator now gets the same inputs and clocks, and the outputs agree wherever Icarus knows the value.
+- **`propagate` against Icarus** (October in brackets): ITC99 8.6x (3.8x), OpenCores 6.5x (4.1x), DMA 6.3x (5.4x), ISCAS85 9.8x (9.6x), ISCAS89 5.5x (5.3x), EPFL 12.8x (12.6x), EPFL_large 8.8x (8.8x), hyp 11.2x (8.3x). Faster on all 88 circuits.
+- **`sweep` against `propagate`:** 0.82x on ITC99 (1.04x) and 0.86x on OpenCores (0.92x), because random resets no longer keep the circuits idle. On deep arithmetic it stays far ahead: 9.9x on EPFL_large. On hyp it is about 2,500x faster than Icarus (1,756x), a single-circuit maximum.
+- **About the same:** Verilator is ahead on all 88 circuits (7.4x on ITC99, 13.5x on OpenCores), and the OOP engine is about 2x slower than `propagate`.
+- **Same gate-level flip-flops in every simulator** (57 circuits): about level with Verilator overall (0.92x), 1.39x ahead above 30k gates, 12x ahead of Icarus. Verilator's weak case, so not a general lead.
+- `research/Claims.md`, `research/Research_Notes.md` and `research/Sweep_Methods.md` use the new numbers.
+
+### Decided
+- Edits through the sweep in COMPILE mode are dropped. The paper figure comes last.
+
+### Not done
+- Memory and load tables were not repeated (October).
+- On `steppermotordrive`, `ss_pcm` and `tv80` Icarus leaves more than half of the outputs unknown, so there was little to compare.
+- Each table is a single run; differences of a few percent mean nothing.
+
 ## 2026-12-25: Test batch for the TODO list
 
 No engine change. Results are in `scratch/2026-12-25-todo-tests/` (not in git).

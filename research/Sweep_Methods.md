@@ -78,6 +78,8 @@ Two flop models, each compared like for like:
 * **Gate-level (GLS):** every simulator gets the *same* netlist with Darion's 10-gate NAND flop (`DFFSR_gate`; ISCAS89: an equivalent 2-NOT + 8-NAND `dff`). Darion: fastest of prop / switch / switch + latch cut.
 * **Library / RTL:** Icarus and Verilator use their own flop models (GSCLib UDPs in Icarus, nonblocking behavioural registers in Verilator, behavioural `dff` for ISCAS89); Darion uses its macro flop with the sort edge (fastest of prop / switch / switch + edge).
 
+**Repeated 2026-12-25** after the benchmark scripts were fixed, gate-level flops, busy stimulus, one run, with the engine in `reactor/` (better of `propagate` and today's sweep, no scratch build): Verilator / Darion 0.92x over all 57 circuits, 1.39x on the 13 above about 30k gates (b19 5.1x, b18 3.8x, vga_lcd 3.1x), `propagate` alone ahead on 19 of 57; Icarus / Darion 12.3x. The table below is from the scratch builds of 2026-12-20, which were faster on large circuits. In it, `usb_funct` probably ran on the wrong clock in Darion (2 of 114 rows).
+
 Geomean ratios (above 1 = the named simulator is that many times **slower than Darion**):
 
 | Rows | GLS: Verilator / Darion | GLS: Icarus / Darion | GLS: Darion wins vs Verilator | RTL: Verilator / Darion | RTL: Icarus / Darion |

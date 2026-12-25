@@ -42,7 +42,7 @@ from sequential_runner import SequentialRunner
 
 from reset_hold import reset_holds   # tests/src is on sys.path (above)
 
-from iwls_sequential_harness import run_icarus_harness_iwls, run_verilator_harness_iwls, parse_iwls_ports
+from iwls_sequential_harness import run_icarus_harness_iwls, run_verilator_harness_iwls, parse_iwls_ports, clock_inputs
 
 
 # ===========================================================================
@@ -117,35 +117,22 @@ class IWLSVerilogRunner(SequentialRunner):
             self._holds = reset_holds(self.filepath, names)
         return self._holds
 
+    def _clock_vars(self):
+        """The clock inputs, as the Icarus and Verilator testbenches find them (clock_inputs)."""
+        if not hasattr(self, '_clocks'):
+            v_path = self.filepath if self.filepath.endswith('.v') else self.filepath.replace('.json', '.v')
+            by_name = {}
+            for var in self.input_vars:
+                name = getattr(var, 'custom_name', '') or getattr(var, 'codename', '')
+                name = name.decode('utf-8', errors='ignore') if isinstance(name, bytes) else name
+                by_name[(name[3:] if name.startswith("IN_") else name).strip()] = var
+            self._clocks = [by_name[c] for c in clock_inputs(v_path)]
+        return self._clocks
+
     def _find_clock_var(self):
-        """Return the clock variable node, prioritizing the dominant clock driving the most flip-flops."""
-        candidates = []
-        for var in self.input_vars:
-            name = getattr(var, 'custom_name', '') or getattr(var, 'codename', '')
-            if isinstance(name, bytes):
-                name = name.decode('utf-8', errors='ignore')
-            clean = name[3:] if name.startswith("IN_") else name
-            base = clean.split('[')[0].strip().lower()
-            if base in ('ck', 'clk', 'clock', 'g0') or 'clk' in base or 'clock' in base:
-                candidates.append((var, clean))
-
-        if not candidates:
-            return None
-        if len(candidates) == 1:
-            return candidates[0][0]
-
-        ck_counts = {}
-        for _, _, ck_wire, _, _ in self.dff_connections:
-            ck_counts[ck_wire] = ck_counts.get(ck_wire, 0) + 1
-
-        best_var = candidates[0][0]
-        best_count = -1
-        for var, clean in candidates:
-            cnt = ck_counts.get(clean, 0)
-            if cnt > best_count:
-                best_count = cnt
-                best_var = var
-        return best_var
+        """The main clock, or None."""
+        clocks = self._clock_vars()
+        return clocks[0] if clocks else None
 
     def _clean_ident(self, s: str) -> str:
         """Strip leading/trailing whitespace from identifier; preserve escaped prefix."""
@@ -1143,7 +1130,8 @@ def main():
                     e_res["raw_time_ms"] = e_res["time_ms"]
                     e_res["raw_vectors"] = e_meas
                     e_res["time_ms"] = (e_res["time_ms"] / e_meas) * tgt_meas
-                    e_res["measured_vectors"] = tgt_meas
+                    # every count, or master_test.py sees the small one and scales the time up a second time
+                    e_res["measured_vectors"] = e_res["logical_vectors"] = e_res["logical_count"] = tgt_meas
                     if "total_evals" in e_res:
                         e_res["total_evals"] = int((e_res["total_evals"] / e_meas) * tgt_meas)
         else:
