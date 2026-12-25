@@ -16,14 +16,15 @@ One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` secti
 * [ ] Move it into `reactor/` (author's approval), then measure Claim 5 again. This also fixes today's `sweep`, which is wrong on some circuits built from loose gates (self-clearing counters, latch-gated 7474 flops; `Sweep_Methods.md` 10.4). Until then, use `propagate` for judging.
 
 ## 1. Engine correctness (needed by any circuit judge)
-* [ ] **Same answer in any gate order** (last of this section, 2026-12-25). A gate with partly unknown inputs can depend on event order. In the judge test, a counter or shift register with its reset unwired was accepted in 7-8% of shuffled gate orders (7 to 8.5% again on 2026-12-25, with flops made of 6 NANDs). With `DFFSR_gate` flops, `propagate` and timed mode gave one answer in 2,000 orders; `sweep` differed in 0.5 to 1.1%. Design and constraints: `Design_Notes.md` 4.3.
-
 * [ ] **`truthTable()` must not change the circuit** (later): run it on a copy of the circuit, made through the JSON format (author's idea, 2026-12-25). Warn when the circuit has loops.
+
+* [ ] **Judge: missing resets it can still miss.** One flop without a reset, in circuits of 8 to 100 flops: with 30 mid-run resets, 6 of 200 were still accepted in some gate orders and rejected in others. That flop held 0 at every reset, so only its power-up value was wrong. Unknown starting values would show it (`Design_Notes.md` 4.3).
 
 ## 2. Speed
 * [ ] **Truth-table groups, after section 0** (`Sweep_Methods.md` section 19): 1.43x over the new sweep on real circuits in a test program, up to 5.6x. First decide how a folded gate is read and edited, and how unknown values work.
 
 ## 4. Test tooling and docs
+* [ ] The text reader in `tests/src/benchmark_iwls.py` leaves some pins unconnected (`[0:0]` inputs of wb_dma, three nets of DMA). It only runs when the `.json` copy is missing, as in a fresh clone. Use `scripts/iwls_parser.py` there, which is right.
 * [ ] `--rtl` / `--gls` flags on the remaining test scripts, in place of `DARION_GLS_FLOPS`.
 
 ## 5. Macros (only after everything above, decided 2026-12-24)
@@ -68,6 +69,13 @@ Built and tested in a copy. Each one still has an open item above.
 Newest first in each group. Details: `CHANGELOG.md` (from 2026-12-24), `research/Claims.md`, `research/Design_Notes.md`.
 
 ### App and clocks
+* [x] **Same answer in any gate order**, by testing with a reset first (2026-12-25). The engine did not change. Rules for tests and the judge:
+  1. Reset first, and again at random moments during the test, many times.
+  2. Asynchronous reset: check the outputs while reset is on, without clocking. Synchronous reset: clock while reset is on.
+  3. Never change data together with a clock edge, or two clocks together. Change data while the clock is low.
+  4. Compare with the expected values, not with "all 0".
+  5. Use `propagate`, or `sweep` after `optimize()`. Never `sweep` on an unsorted circuit.
+  6. Does not cover state that no reset reaches (memories, flops without a reset): write it before reading it.
 * [x] 64-bit simulated time, and timed mode about 20% faster (2026-12-24)
 * [x] Watch speed in the toolbar matches the real clock rate (2026-12-24)
 * [x] Clock delays in ns, at least 50 ps, and the clock's own speed is shown (2026-12-24)

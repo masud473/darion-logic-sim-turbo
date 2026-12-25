@@ -3,6 +3,25 @@
 What changed, newest first. Each entry also says what was left out on purpose and what is still open.
 Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
 
+## 2026-12-25: Same answer in any gate order, with a reset first
+
+The answer could depend on the order in which the gates were stored. Testing with a reset first solves this for correct circuits. The engine did not change; the rules are in `TODO.md` (Done).
+
+### Checked
+- **Real circuits:** all 43 IWLS circuits with their gates shuffled (4 orders, 2 for the four largest), in `propagate` and in `sweep` after `optimize()`. Every gate had the same value in every order.
+- **Against Icarus:** no wrong value in either mode wherever Icarus knows it (all nets; a sample of up to 20,000 on the largest circuits).
+- **Random circuits:** 600 circuits of up to 1,900 gates, 20 orders each, with asynchronous or synchronous resets and a divided clock, in `propagate`, sorted `sweep` and timed mode. All 48,000 runs matched a separate Python model.
+- **Planted faults:** one wrong gate was caught in 197 of 200 circuits.
+
+### Changed
+- Two comments in `tests/src/benchmark.py` said `sweep` is right in any gate order. It is not: it needs `optimize()` first.
+
+### Not done
+- A single flop with a missing reset can still slip through: with 30 mid-run resets, 6 of 200 such circuits were accepted in some orders and rejected in others.
+- Flops that no reset reaches keep a start value that is not defined by the circuit.
+- Timed mode was not run on the real circuits.
+- The fallback text reader in `tests/src/benchmark_iwls.py` leaves some pins of wb_dma and DMA unconnected. The stored speed results used the `.json` copies, which match the proper reader, so they are not affected.
+
 ## 2026-12-25: Benchmark scripts fixed, all speed tables rerun
 
 The benchmark scripts did not always give every simulator the same job. They are fixed, and all 88 circuits were measured again (`Benchmark/master_test.md`). The engine did not change, and `propagate` takes about the same time per vector as in October.
