@@ -34,36 +34,8 @@ sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _TESTS_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
 
-# VPI timer paths (shared with the combinational benchmark)
-_VPI_DIR       = (os.path.join(_PROJECT_ROOT, "harness_build")
-                  if os.path.exists(os.path.join(_PROJECT_ROOT, "harness_build"))
-                  else os.path.join(_SCRIPT_DIR, "harness_build"))
-_VPI_TIMER_C   = os.path.join(_VPI_DIR, "vpi_timer.c")
-_VPI_TIMER_VPI = os.path.join(_VPI_DIR, "vpi_timer.vpi")
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def build_vpi_timer() -> bool:
-    """Compile vpi_timer.c -> vpi_timer.vpi using iverilog-vpi if not already built."""
-    if os.path.exists(_VPI_TIMER_VPI):
-        return True
-    if not os.path.exists(_VPI_TIMER_C):
-        return False
-    if not shutil.which("iverilog-vpi"):
-        return False
-    try:
-        res = subprocess.run(
-            ["iverilog-vpi", "vpi_timer.c"],
-            cwd=_VPI_DIR,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-        )
-        return res.returncode == 0 and os.path.exists(_VPI_TIMER_VPI)
-    except Exception:
-        return False
-
+from common import VPI_DIR, build_vpi_timer
+from perf_control import write_report   # tests/src is on sys.path (above)
 
 def parse_verilog_ports_89(v_file: str):
     """
@@ -323,7 +295,7 @@ def run_icarus_harness_89(v_file: str, vectors: int, warmup: int, use_perf: bool
 
         # ── Execute ───────────────────────────────────────────────────────────
         if use_vpi:
-            run_cmd = ["vvp", "-M", _VPI_DIR, "-mvpi_timer", vvp_file]
+            run_cmd = ["vvp", "-M", VPI_DIR, "-mvpi_timer", vvp_file]
         else:
             run_cmd = ["vvp", vvp_file]
 
@@ -350,8 +322,7 @@ def run_icarus_harness_89(v_file: str, vectors: int, warmup: int, use_perf: bool
         total_ms_overall = (t_end_total - t_start_total) / 1_000_000.0
 
         if use_perf and use_vpi and os.path.exists(perf_data):
-            with open(perf_txt, "w") as f:
-                subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
+            write_report(perf_data, perf_txt)
             for p in (perf_data, perf_data + ".old"):
                 if os.path.exists(p):
                     try: os.remove(p)
@@ -592,8 +563,7 @@ def run_verilator_harness_89(v_file: str, vectors: int, warmup: int, use_perf: b
         run_ms = (t_run_end - t_run_start) / 1_000_000.0
 
         if use_perf and os.path.exists(perf_data):
-            with open(perf_txt, "w") as f:
-                subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
+            write_report(perf_data, perf_txt)
             for p in (perf_data, perf_data + ".old"):
                 if os.path.exists(p):
                     try: os.remove(p)

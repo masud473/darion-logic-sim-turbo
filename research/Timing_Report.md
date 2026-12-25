@@ -215,8 +215,21 @@ python tests/test_timing.py --suite extended          # about 11 seconds; add -k
 ### Known deviations and limits
 
 * **Same-tick tie-break:** when two different nets change in one tick, the engine applies them in `gate_loc` order, a deterministic stand-in for physical skew. An evaluate-once-per-tick reference (and Icarus) can differ: 1 of 4,800 random ISCAS vectors on c1908, c2670 and c3540, and 1 of 106 tie-free random circuits. Settled values are always correct. A pulse exactly as wide as a gate's delay is likewise accepted or rejected by allocation order.
-* **Duplicate pins (known defect B8):** a net driving two pins of one gate is updated pin by pin, which can retime a pending output event. It is rare and has no effect on settled values.
-  **Wider than listed (2026-12-23):** two different nets that change in the same tick do the same. A synchronous 4-bit counter with random clocks and resets differed from Icarus in 8 of 582 runs: an XOR output that was already pending came out up to about 70 ps late; settled values were always equal. The reference model copies the behaviour, so only Icarus shows it; its `tick_atomic` mode matches Icarus in all 8. How to read it (`skew.py`): the engine treats two changes in one tick as one just after the other. With the inputs 1 ps apart Icarus gives the late time too (112 against 61 for a same-tick change), so the size of the shift is normal inertial delay. The real problem is that the time can depend on gate order: an AND with a falling output pending and its inputs swapping in one tick changed at 53 or at 103, depending on which input is stored first, so `optimize()` could change a timing result.
+* **Changes in the same tick (B8): a property of the model, not a defect (decided 2026-12-25).** The engine applies two changes of one tick one after the other, as if one came just before the other.
+  - *Why this is reasonable:* two real signals never change at exactly the same moment, and a gate output that is still on its way can be affected by the next input change. The state between the two changes is a real transient, and the last state is the one that settles.
+  - *Example:* an OR gate with a 69 ps delay; `a` rises at 10, then at 15 `a` falls and `b` rises. Output rise, by how much later `b` rises than `a` falls:
+
+    | `b` later by | Icarus | Darion |
+    |---:|---:|---:|
+    | 0 ps | 79 | 79 or 84 |
+    | 1 ps | 85 | 85 |
+    | 2 ps | 86 | 86 |
+
+    84 means "`a` changed first", 79 means "`b` changed first". Icarus evaluates once per tick, so it always gives 79 for an exact tie.
+  - *What it affects:* only the time of a pending output, by up to one gate delay. Settled values of loop-free circuits were right in every test. A synchronous 4-bit counter with random clocks and resets differed from Icarus in 8 of 582 runs, by up to about 70 ps, with equal settled values.
+  - *Limits:* the order within a tick follows the gate number, so `optimize()` can move such a time (an AND changed at 53 or at 103). A net on two pins of one gate counts as two changes although it is one wire (test B8). A reset released exactly on a clock edge can change a count; real flip-flops are unpredictable there as well.
+  - *A simplification shared with Icarus:* a cancelled change starts its full delay again. A real output continues from the voltage it has reached.
+  - *If an exact tie ever has to match Icarus:* apply all changes of a tick, then evaluate each gate once. The reference model's `tick_atomic` mode does this and matches Icarus in all 8 runs.
 * **Linear load model:** no rise/fall, pin-to-pin or slew dependence, and coefficients fitted to single library gates only (Section 2).
 * **Three ISCAS-89 circuits (s420, s5378, s9234)** disagree with Icarus in the timed benchmark run. The result is the same with the delays used before 2026-12-23, so the new numbers are not the cause. Not explained yet.
 * **These delays are for the timed mode only.** The new gate order planned for `optimize()` (`Sweep_Methods.md` section 18) also uses arrival times, but with 1 step per gate: with the delays of Section 2 on the loop gates, 176 of 4,810 self-clearing counter runs were wrong.

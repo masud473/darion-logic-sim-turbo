@@ -505,6 +505,9 @@ class PmuHarness:
                                               time_ms=time_ms, evals=evals)
 
     def parse_report_file(self, report_path: str) -> PmuStats:
+        with open(report_path, encoding="utf-8", errors="replace") as f:
+            if "# NO SAMPLES" in f.read():   # written by perf_control.write_report()
+                print(f"[perf] WARNING: {report_path} has no samples, its counters are missing. Run it again.", file=sys.stderr)
         return PmuStats.from_perf_report_file(report_path)
 
 

@@ -28,14 +28,9 @@ import sys
 import time
 import datetime
 import json
-import random
 import argparse
-import gc
-import subprocess
-import shutil
-import asyncio
 import math
-from pathlib import Path
+import subprocess
 
 _SCRIPT_DIR   = os.path.dirname(os.path.abspath(__file__))
 _TESTS_DIR    = os.path.dirname(_SCRIPT_DIR)
@@ -45,61 +40,19 @@ sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _TESTS_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
 
-def send_perf_ctrl(cmd):
-    try:
-        if os.path.exists("/tmp/rx_perf_ctrl"):
-            flags = os.O_WRONLY
-            if hasattr(os, 'O_NONBLOCK'):
-                flags |= os.O_NONBLOCK
-            fd = os.open("/tmp/rx_perf_ctrl", flags)
-            os.write(fd, (cmd + "\n").encode())
-            os.close(fd)
-    except Exception:
-        pass
+from common import VPI_TIMER_VPI, get_v_files
+from sequential_runner import SequentialRunner
 
-try:
-    from iscas89_sequential_harness import (
-        run_icarus_harness_89,
-        run_verilator_harness_89,
-        parse_verilog_ports_89,
-        _find_clock_idx,
-        _VPI_DIR,
-        _VPI_TIMER_VPI,
-    )
-except ImportError:
-    try:
-        from tests.src.iscas89_sequential_harness import (
-            run_icarus_harness_89,
-            run_verilator_harness_89,
-            parse_verilog_ports_89,
-            _find_clock_idx,
-            _VPI_DIR,
-            _VPI_TIMER_VPI,
-        )
-    except ImportError:
-        try:
-            from tests.iscas89_sequential_harness import (
-                run_icarus_harness_89,
-                run_verilator_harness_89,
-                parse_verilog_ports_89,
-                _find_clock_idx,
-                _VPI_DIR,
-                _VPI_TIMER_VPI,
-            )
-        except ImportError:
-            run_icarus_harness_89    = None
-            run_verilator_harness_89 = None
-            parse_verilog_ports_89   = None
-            _find_clock_idx          = None
-            _VPI_DIR                 = ""
-            _VPI_TIMER_VPI           = ""
+from iscas89_sequential_harness import (
+    run_icarus_harness_89, run_verilator_harness_89, parse_verilog_ports_89,
+)
 
 
 # ===========================================================================
 # 2. INTERNAL WORKER — SequentialVerilogRunner (Engine / Reactor)
 # ===========================================================================
 
-class SequentialVerilogRunner:
+class SequentialVerilogRunner(SequentialRunner):
     """
     Parses an ISCAS89 sequential Verilog netlist and benchmarks it using
     either the Python Engine or the Cython Reactor.
@@ -178,16 +131,10 @@ class SequentialVerilogRunner:
             if node is not None:
                 self.output_objects.append(node)
 
-        if getattr(self, 'const_1_node', None) is not None:
-            self.const_1_node.value = self.const.HIGH
-            if hasattr(self.circuit, 'toggle'):
-                target = self.const_1_node if (self.is_oop or not self.is_reactor) else self.const_1_node.location
-                self.circuit.toggle(target, self.const.HIGH)
-        if getattr(self, 'const_0_node', None) is not None:
-            self.const_0_node.value = self.const.LOW
-            if hasattr(self.circuit, 'toggle'):
-                target = self.const_0_node if (self.is_oop or not self.is_reactor) else self.const_0_node.location
-                self.circuit.toggle(target, self.const.LOW)
+        self._drive_constants()
+
+    def _extra_args(self) -> dict:
+        return {"dff_file": self.dff_file}
 
     def _find_clock_var(self):
         """Return the clock variable node, prioritizing standard clock names."""
@@ -459,353 +406,6 @@ class SequentialVerilogRunner:
         if self.use_optimize and hasattr(self.circuit, 'optimize'):
             self.circuit.optimize()
 
-    def _get_current_state(self) -> list:
-        return [g.output for g in self.output_objects]
-
-    def build_batches(self, raw_logical_vectors):
-        """Adapts raw logical PRNG vectors to the circuit's current pin configuration.
-        
-        This dynamically inspects var_node.location (or var_node for OOP) so that
-        batches strictly reflect the circuit's actual pin locations after any
-        topological sorting / optimization.
-        
-        For sequential circuits with a clock port, each logical vector produces
-        a setup batch (clock = LOW) and a trigger batch (clock = HIGH).
-        """
-        batches = []
-        clock_var = self._find_clock_var()
-        is_oop = self.is_oop or (self.mode == "reactor_oop")
-        has_c1 = getattr(self, 'const_1_node', None) is not None
-        has_c0 = getattr(self, 'const_0_node', None) is not None
-
-        for vec in raw_logical_vectors:
-            base = []
-            for var_node, bit_val in zip(self.input_vars, vec):
-                val = self.const.HIGH if bit_val else self.const.LOW
-                base.append((var_node if is_oop else var_node.location, val))
-
-            if clock_var is not None:
-                clk_target = clock_var if is_oop else clock_var.location
-                setup = [(item, self.const.LOW if item == clk_target else val) for item, val in base]
-                if has_c1:
-                    setup.append((self.const_1_node if is_oop else self.const_1_node.location, self.const.HIGH))
-                if has_c0:
-                    setup.append((self.const_0_node if is_oop else self.const_0_node.location, self.const.LOW))
-                batches.append(setup)
-
-                trigger = [(item, self.const.HIGH if item == clk_target else val) for item, val in base]
-                if has_c1:
-                    trigger.append((self.const_1_node if is_oop else self.const_1_node.location, self.const.HIGH))
-                if has_c0:
-                    trigger.append((self.const_0_node if is_oop else self.const_0_node.location, self.const.LOW))
-                batches.append(trigger)
-            else:
-                batch = list(base)
-                if has_c1:
-                    batch.append((self.const_1_node if is_oop else self.const_1_node.location, self.const.HIGH))
-                if has_c0:
-                    batch.append((self.const_0_node if is_oop else self.const_0_node.location, self.const.LOW))
-                batches.append(batch)
-
-        return batches
-
-    def build_reset_batches(self, count=50):
-        """Builds alternating-clock reset flush batches (all data inputs=0, clock alternates)."""
-        batches = []
-        clock_var = self._find_clock_var()
-        is_oop = self.is_oop or (self.mode == "reactor_oop")
-        has_c1 = getattr(self, 'const_1_node', None) is not None
-        has_c0 = getattr(self, 'const_0_node', None) is not None
-
-        for i in range(count):
-            batch = []
-            for var_node in self.input_vars:
-                if var_node is clock_var:
-                    val = self.const.HIGH if (i % 2 == 1) else self.const.LOW
-                else:
-                    val = self.const.LOW
-                batch.append((var_node if is_oop else var_node.location, val))
-            if has_c1:
-                batch.append((self.const_1_node if is_oop else self.const_1_node.location, self.const.HIGH))
-            if has_c0:
-                batch.append((self.const_0_node if is_oop else self.const_0_node.location, self.const.LOW))
-            batches.append(batch)
-        return batches
-
-    async def _run_benchmark_async(self, vectors: int, warmup: int,
-                                   use_optimize: bool, rx_prop: bool = True, rx_sweep: bool = True,
-                                   use_perf: bool = False, perf_events: str = ""):
-        """
-        Async benchmark core — required because DFF feedback loops are resolved
-        via the task_manager time_queue, which is an asyncio-based mechanism.
-        We must await circuit.runner after each batch_toggle() to let DFF state
-        propagate correctly before reading outputs.
-
-        Returns: (propagate_result_dict, sweep_result_dict_or_None)
-        """
-        logical_count = max(vectors - warmup, 1)
-
-        # Dataset identical to Icarus / Verilator harnesses (seed=42)
-        _rng = random.Random(42)
-        measured_raw = [
-            [_rng.randint(0, 1) for _ in range(len(self.input_vars))]
-            for _ in range(logical_count)
-        ]
-        
-        warmup_raw = []
-        if warmup > 0:
-            warmup_rng = random.Random(1337)
-            warmup_raw = [
-                [warmup_rng.randint(0, 1) for _ in range(len(self.input_vars))]
-                for _ in range(warmup)
-            ]
-
-        batch_size = len(self.input_vars) + (1 if getattr(self, 'const_1_node', None) else 0) + (1 if getattr(self, 'const_0_node', None) else 0)
-        total_physical_measured = logical_count * (2 if self._find_clock_var() is not None else 1)
-
-        result = {
-            "nodes": len(self.nodes),
-            "logical_vectors": logical_count,
-            "physical_vectors": total_physical_measured,
-            "measured_vectors": logical_count,
-        }
-
-        # ──────────────────────────────────────────────────────────────────────
-        # PASS 1: propagate (SIMULATE / BFS wavefront)
-        # ──────────────────────────────────────────────────────────────────────
-        if rx_prop:
-            if getattr(self, 'const_1_node', None) is not None:
-                self.const_1_node.value = self.const.HIGH
-                if hasattr(self.circuit, 'toggle'):
-                    target = self.const_1_node if (self.is_oop or not self.is_reactor) else self.const_1_node.location
-                    self.circuit.toggle(target, self.const.HIGH)
-            if getattr(self, 'const_0_node', None) is not None:
-                self.const_0_node.value = self.const.LOW
-                if hasattr(self.circuit, 'toggle'):
-                    target = self.const_0_node if (self.is_oop or not self.is_reactor) else self.const_0_node.location
-                    self.circuit.toggle(target, self.const.LOW)
-
-            self.circuit.simulate(self.const.SIMULATE)
-            self.const.set_MODE(self.const.SIMULATE)
-
-            reset_cnt = 2 if self.mode == 'engine' else 50
-            reset_batches = self.build_reset_batches(reset_cnt)
-            prop_warmup_batches = self.build_batches(warmup_raw)
-            prop_measured_batches = self.build_batches(measured_raw)
-
-            flat_reset_batches = [item for sublist in reset_batches for item in sublist]
-            flat_warmup_batches = [item for sublist in prop_warmup_batches for item in sublist]
-            flat_measured_batches = [item for sublist in prop_measured_batches for item in sublist]
-
-            # 50-cycle reset flush (untimed, matches Icarus/Verilator testbench)
-            if flat_reset_batches:
-                self.circuit.batch_toggle(flat_reset_batches, batch_size)
-
-            # Warmup (untimed)
-            if flat_warmup_batches:
-                self.circuit.batch_toggle(flat_warmup_batches, batch_size)
-
-            gc.collect()
-            self.circuit.eval_count = 0
-            gc.disable()
-
-            perf_proc = None
-            if use_perf:
-                fifo_path = "/tmp/rx_perf_ctrl"
-                if not os.path.exists(fifo_path):
-                    try: os.mkfifo(fifo_path)
-                    except Exception: pass
-                perf_data = f"perf_{self.mode}_prop_{os.path.basename(self.filepath)}.data"
-                perf_txt = f"perf_{self.mode}_prop_{os.path.basename(self.filepath)}.txt"
-                cmd = ["perf", "record", "-D", "-1", "-m", "32", "--control=fifo:/tmp/rx_perf_ctrl", "-p", str(os.getpid()), "-o", perf_data]
-                if perf_events:
-                    cmd.extend(["-e", perf_events])
-                perf_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                time.sleep(0.1)
-
-            send_perf_ctrl("enable")
-            propagate_ms = self.circuit.batch_toggle(flat_measured_batches, batch_size) if flat_measured_batches else 0.0
-            send_perf_ctrl("disable")
-
-            if use_perf and perf_proc:
-                perf_proc.terminate()
-                perf_proc.wait()
-                with open(perf_txt, "w") as f:
-                    subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
-                for p in (perf_data, perf_data + ".old"):
-                    if os.path.exists(p):
-                        try: os.remove(p)
-                        except Exception: pass
-
-            gc.enable()
-            propagate_evals = getattr(self.circuit, 'eval_count',
-                                      len(flat_measured_batches) // batch_size * len(self.nodes))
-            propagate_meps  = (
-                (propagate_evals / (propagate_ms / 1000.0)) / 1_000_000.0
-                if propagate_ms > 0 else 0.0
-            )
-
-            result.update({
-                "time_ms":          propagate_ms,
-                "propagate_ms":     propagate_ms,
-                "total_evals":      propagate_evals,
-                "meps":             propagate_meps,
-            })
-        else:
-            flat_measured_batches = [item for sublist in self.build_batches(measured_raw) for item in sublist]
-            result.update({
-                "time_ms":          0.0,
-                "propagate_ms":     0.0,
-                "total_evals":      0,
-                "meps":             0.0,
-            })
-
-        # ──────────────────────────────────────────────────────────────────────
-        # PASS 2: sweep (COMPILE mode / linear forward-pass)
-        # ──────────────────────────────────────────────────────────────────────
-        has_sweep = (
-            self.is_reactor
-            and not self.is_oop
-            and hasattr(self.const, 'COMPILE')
-            and hasattr(self.const, 'set_MODE')
-            and hasattr(self.circuit, 'simulate')
-        )
-        if has_sweep and rx_sweep:
-            try:
-                self.const.set_MODE(self.const.DESIGN)
-                sweep_runner = SequentialVerilogRunner(
-                    self.filepath, self.circuit_cls, self.const,
-                    is_reactor=self.is_reactor, is_oop=self.is_oop,
-                    mode=self.mode, use_optimize=use_optimize,
-                    dff_file=self.dff_file, sim_mode="compile"
-                )
-
-                reset_batches = sweep_runner.build_reset_batches(50)
-                sweep_warmup_batches = sweep_runner.build_batches(warmup_raw)
-                sweep_measured_batches = sweep_runner.build_batches(measured_raw)
-
-                flat_reset_batches = [item for sublist in reset_batches for item in sublist]
-                flat_warmup_batches = [item for sublist in sweep_warmup_batches for item in sublist]
-                flat_measured_batches = [item for sublist in sweep_measured_batches for item in sublist]
-
-                # 50-cycle reset flush (untimed, matches Icarus/Verilator testbench)
-                if flat_reset_batches:
-                    sweep_runner.circuit.batch_toggle(flat_reset_batches, batch_size)
-
-                # Warmup (untimed, sweep mode)
-                if flat_warmup_batches:
-                    sweep_runner.circuit.batch_toggle(flat_warmup_batches, batch_size)
-
-                gc.collect()
-                sweep_runner.circuit.eval_count = 0
-                gc.disable()
-
-                perf_proc = None
-                if use_perf:
-                    fifo_path = "/tmp/rx_perf_ctrl"
-                    if not os.path.exists(fifo_path):
-                        try: os.mkfifo(fifo_path)
-                        except Exception: pass
-                    perf_data = f"perf_{self.mode}_sweep_{os.path.basename(self.filepath)}.data"
-                    perf_txt = f"perf_{self.mode}_sweep_{os.path.basename(self.filepath)}.txt"
-                    cmd = ["perf", "record", "-D", "-1", "-m", "32", "--control=fifo:/tmp/rx_perf_ctrl", "-p", str(os.getpid()), "-o", perf_data]
-                    if perf_events:
-                        cmd.extend(["-e", perf_events])
-                    perf_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    time.sleep(0.1)
-
-                send_perf_ctrl("enable")
-                sweep_ms = sweep_runner.circuit.batch_toggle(flat_measured_batches, batch_size) if flat_measured_batches else 0.0
-                send_perf_ctrl("disable")
-
-                if use_perf and perf_proc:
-                    perf_proc.terminate()
-                    perf_proc.wait()
-                    with open(perf_txt, "w") as f:
-                        subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
-                    for p in (perf_data, perf_data + ".old"):
-                        if os.path.exists(p):
-                            try: os.remove(p)
-                            except Exception: pass
-
-                gc.enable()
-
-                sweep_evals = getattr(sweep_runner.circuit, 'eval_count',
-                                      len(flat_measured_batches) // batch_size * len(sweep_runner.nodes))
-                sweep_meps  = (
-                    (sweep_evals / (sweep_ms / 1000.0)) / 1_000_000.0
-                    if sweep_ms > 0 else 0.0
-                )
-                result["sweep_ms"]    = sweep_ms
-                result["sweep_evals"] = sweep_evals
-                result["sweep_meps"]  = sweep_meps
-                del sweep_runner
-                gc.collect()
-            except Exception as exc:
-                result["sweep_error"] = str(exc)
-
-        return result
-
-    def run_benchmark(self, vectors: int = 10000, warmup: int = 5000,
-                      use_optimize: bool = True, rx_prop: bool = True, rx_sweep: bool = True,
-                      use_perf: bool = False, perf_events: str = "") -> dict:
-        """Synchronous wrapper — instantiates the asyncio loop for DFF drain."""
-        return asyncio.run(
-            self._run_benchmark_async(vectors, warmup, use_optimize, rx_prop, rx_sweep, use_perf, perf_events)
-        )
-
-    def build_physical_batches(self, raw_physical_vectors):
-        """Maps pre-expanded physical vectors (with clock edges already handled) to circuit pin locations."""
-        batches = []
-        is_oop = self.is_oop or (self.mode == "reactor_oop")
-        has_c1 = getattr(self, 'const_1_node', None) is not None
-        has_c0 = getattr(self, 'const_0_node', None) is not None
-
-        for vec in raw_physical_vectors:
-            batch = []
-            for var_node, bit_val in zip(self.input_vars, vec):
-                val = self.const.HIGH if bit_val else self.const.LOW
-                batch.append((var_node if is_oop else var_node.location, val))
-            if has_c1:
-                batch.append((self.const_1_node if is_oop else self.const_1_node.location, self.const.HIGH))
-            if has_c0:
-                batch.append((self.const_0_node if is_oop else self.const_0_node.location, self.const.LOW))
-            batches.append(batch)
-        return batches
-
-    async def _run_vectors_async(self, raw_vectors: list, target_mode: int) -> list:
-        if hasattr(self.circuit, 'optimize') and self.use_optimize:
-            self.circuit.optimize()
-
-        if getattr(self, 'const_1_node', None) is not None:
-            self.const_1_node.value = self.const.HIGH
-            if hasattr(self.circuit, 'toggle'):
-                self.circuit.toggle(self.const_1_node if self.is_oop else self.const_1_node.location, self.const.HIGH)
-        if getattr(self, 'const_0_node', None) is not None:
-            self.const_0_node.value = self.const.LOW
-            if hasattr(self.circuit, 'toggle'):
-                self.circuit.toggle(self.const_0_node if self.is_oop else self.const_0_node.location, self.const.LOW)
-
-        self.circuit.simulate(target_mode)
-        self.const.set_MODE(target_mode)
-
-        batches = self.build_physical_batches(raw_vectors)
-        batch_size = len(self.input_vars) + (1 if getattr(self, 'const_1_node', None) else 0) + (1 if getattr(self, 'const_0_node', None) else 0)
-
-        results = []
-        for b in batches:
-            self.circuit.batch_toggle(b, batch_size)
-            results.append([int(g.output) for g in self.output_objects])
-
-        self.const.set_MODE(self.const.SIMULATE)
-        return results
-
-    def run_vectors(self, raw_vectors: list, target_mode: int = None) -> list:
-        if target_mode is None:
-            target_mode = self.const.SIMULATE
-        return asyncio.run(self._run_vectors_async(raw_vectors, target_mode))
-
-
 # ===========================================================================
 # 3. ISOLATED SUBPROCESS RUNNER (Engine / Reactor)
 # ===========================================================================
@@ -897,21 +497,6 @@ def internal_worker_main(filepath: str, mode: str, vectors: int,
 # ===========================================================================
 # 4. FILE DISCOVERY
 # ===========================================================================
-
-def get_v_files(target):
-    if not os.path.exists(target):
-        if os.path.exists(os.path.join(_TESTS_DIR, target)):
-            target = os.path.join(_TESTS_DIR, target)
-        elif os.path.exists(os.path.join(_PROJECT_ROOT, target)):
-            target = os.path.join(_PROJECT_ROOT, target)
-    if os.path.isfile(target) and (target.endswith('.v') or target.endswith('.json')):
-        return [target]
-    v_files = []
-    for root, _, files in os.walk(target):
-        for f in files:
-            if f.endswith('.v') and not f.endswith('_base_tb.v') and not f.endswith('_89bench_tb.v') and not f.endswith('_tb.v'):
-                v_files.append(os.path.join(root, f))
-    return sorted(v_files, key=os.path.getsize)
 
 
 # ===========================================================================
@@ -1420,106 +1005,17 @@ def main():
 
     # ── Connected Verifier Pass ──────────────────────────────────────────────
     if run_verify:
-        try:
-            from verifier_89 import verify_circuit as verify_circuit_89
-        except ImportError:
-            try:
-                from tests.src.verifier_89 import verify_circuit as verify_circuit_89
-            except ImportError:
-                from tests.verifier_89 import verify_circuit as verify_circuit_89
-
-        v_count_default = args.verify_vectors if args.verify_vectors is not None else min(max(args.vectors - args.warmup, 1), 1000)
-
-        if not getattr(args, 'json', False):
-            print("=" * 105)
-            print("  UNIFIED ISCAS89 SEQUENTIAL STATE VERIFICATION SUITE")
-            print(f"  Vectors/Circuit : {args.vectors:,} (verified: {v_count_default:,}) | Seed: 42 | Base Model: Icarus Verilog / Verilator")
-            print("=" * 105)
-            print(f"| {'Circuit':<18} | {'Inputs':<8} | {'Outputs':<8} | {'Vectors':<10} | {'Passed':<10} | {'Failed':<8} | {'Status':<8} |")
-            print(f"|{'-'*20}|{'-'*10}|{'-'*10}|{'-'*12}|{'-'*12}|{'-'*10}|{'-'*10}|")
-            sys.stdout.flush()
-
-        for filepath in v_files:
-            fn = os.path.basename(filepath)
-            _, inputs, outputs = parse_verilog_ports_89(filepath) if parse_verilog_ports_89 else (None, [], [])
-            clock_idx = _find_clock_idx(inputs) if _find_clock_idx else -1
-            curr_v_count = args.verify_vectors if args.verify_vectors is not None else min(max(args.vectors - args.warmup, 1), 1000)
-            rng = random.Random(42)
-
-            tb_vecs = []
-            # 50-cycle warmup flush
-            for i in range(50):
-                w_vec = [0] * len(inputs)
-                if clock_idx != -1:
-                    w_vec[clock_idx] = i % 2
-                else:
-                    if inputs: w_vec[0] = i % 2
-                tb_vecs.append(w_vec)
-
-            # Measured vectors (identical PRNG sequence to benchmark_89 measured_raw)
-            if clock_idx != -1:
-                for _ in range(curr_v_count):
-                    base_vec = [rng.randint(0, 1) for _ in range(len(inputs))]
-                    s_vec = list(base_vec); s_vec[clock_idx] = 0
-                    t_vec = list(base_vec); t_vec[clock_idx] = 1
-                    tb_vecs.append(s_vec)
-                    tb_vecs.append(t_vec)
-            else:
-                for _ in range(curr_v_count):
-                    tb_vecs.append([rng.randint(0, 1) for _ in range(len(inputs))])
-
-            v_report = verify_circuit_89(
-                filepath,
-                vectors=tb_vecs,
-                warmup_count=50,
-                use_engine=args.engine,
-                use_rx_prop=args.rx_prop,
-                use_rx_sweep=args.rx_sweep,
-                use_rx_oop=getattr(args, 'rx_oop', True),
-                use_icarus=args.icarus,
-                use_verilator=getattr(args, 'verilator', True),
-                optimize=optimize
-            )
-
-            status_col = f"\033[92mPASS\033[0m{' ' * 4}" if v_report["status"] == "PASS" else f"\033[91mFAIL\033[0m{' ' * 4}"
-            row_str = (
-                f"| {v_report['circuit']:<18} | "
-                f"{v_report['inputs_count']:<8} | "
-                f"{v_report['outputs_count']:<8} | "
-                f"{v_report['total_vectors']:<10,} | "
-                f"{v_report['pass_count']:<10,} | "
-                f"{v_report['fail_count']:<8} | "
-                f"{status_col} |"
-            )
-
-            if not getattr(args, 'json', False):
-                print(row_str)
-                sys.stdout.flush()
-
-            if v_report["status"] != "PASS" or v_report["fail_count"] > 0:
-                if not getattr(args, 'json', False):
-                    mm = v_report['mismatches'][0]
-                    print(f"  └─> First mismatch at vector #{mm['vector_id']}:")
-                    print(f"      Inputs applied: {mm['inputs']}")
-                    print(f"      Expected ({mm.get('ref_source')}): {mm['expected']}")
-                    for be_key in ('icarus', 'verilator', 'engine', 'rx_prop', 'rx_sweep', 'rx_oop'):
-                        if be_key in mm and mm[be_key] != "SKIPPED":
-                            print(f"      {be_key}: {mm[be_key]}")
-                    print("[-] Aborting: benchmark execution halted due to verification error.")
-                sys.exit(1)
-
+        from verifier import verify_before_benchmark
+        verify_before_benchmark(v_files, args, optimize)
         if not run_bench:
             if not getattr(args, 'json', False):
                 print(f"\n[+] Verifier mode completed successfully for {len(v_files)} circuit(s). No benchmarks requested.")
             sys.exit(0)
-        else:
-            if not getattr(args, 'json', False):
-                print()
 
     # Check VPI timer availability
     vpi_status = (
         "enabled (inner-loop VPI timer)"
-        if os.path.exists(_VPI_TIMER_VPI)
+        if os.path.exists(VPI_TIMER_VPI)
         else "disabled (fallback to vvp wall time)"
     )
 

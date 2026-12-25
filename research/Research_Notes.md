@@ -253,7 +253,7 @@ Safeguards that make it credible: identical work (evaluation counts, changed cou
 | Integrity + retype tests | `PYTHONPATH=editor/tools .venv/bin/python tests/integrity_test.py` |
 | Timing suites | `.venv/bin/python tests/test_timing.py --suite topologies\|extended\|bench` |
 | State verification vs Icarus/Verilator | `.venv/bin/python tests/verify_state.py b15`; other suites: `--suite opencores` (or `faraday`), `--no-verilator` for vga_lcd; real workload: `--workload tv80 --cycles 5000` |
-| Output verification, combinational suites | `tests/src/verifier.py tests/ISCAS85 --vectors 20000 --no-engine` (EPFL: use `tests/EPFL_parsed`, `tests/EPFL_large_parsed`, `tests/EPFL_mammoth_parsed`, not the raw `tests/EPFL*` folders); ISCAS89: `tests/src/verifier_89.py tests/ISCAS89` |
+| Output verification, combinational suites | `tests/src/verifier.py tests/ISCAS85 --vectors 20000 --no-engine` (EPFL: use `tests/EPFL_parsed`, `tests/EPFL_large_parsed`, `tests/EPFL_mammoth_parsed`, not the raw `tests/EPFL*` folders); ISCAS89: `tests/src/verifier.py tests/ISCAS89` |
 | ITC99 PMU, prop vs oop | `PYTHONPATH=editor/tools .venv/bin/python tests/src/perf.py itc99 --filter b15.v --no-engine --no-rx-sweep --no-icarus --no-verilator` (repeat; `perf.py` does not average) |
 | Ablation, synthetic | `g++ -O3 -march=native -std=c++20 -o abl tests/ablation_layout.cpp`; `taskset -c 2 ./abl --topology random --n 100000 --reps 9 --variants abcdge [--shuffle --frag 192]` |
 | Ablation, real netlists | `PYTHONPATH=editor/tools .venv/bin/python tests/ablation_eval.py --export reactor b15 b15.net [raw]`; `taskset -c 2 ./abl --netlist b15.net --reps 9 --variants abcdge` |

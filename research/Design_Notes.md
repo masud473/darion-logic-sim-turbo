@@ -1,4 +1,4 @@
-# Design notes: macros, packed hitlists, sweep layout
+# Design notes: macros, packed hitlists, sweep layout, clock pacing
 
 Design decisions and the measurements behind them. Numbers are in `Claims.md` and `Benchmark/`.
 
@@ -66,6 +66,60 @@ The design and its evidence are in `Sweep_Methods.md` (sections 12 to 18). Rules
 * It must not depend on IC names or on ICs, and has to work for flops built from plain gates.
 * Loops without a 2-gate latch must be cut as well.
 * Dense, uniformly clocked arrays (LFSR, Johnson counter, latch counters) were 3 to 26% slower under an earlier order. Check them.
+
+## 3b. Clock pacing: slices, scale and anchors (in `reactor/`, 2026-12-25)
+
+How timed mode shows a running clock at the speed the user chose, without freezing the window. Code: `run_slice` and `task_manager` in `Circuit.pyx`. The method is known from game loops and real-time simulation; it is described here because the reasons are not visible in the code.
+
+**The problem.** There are two clocks. *Engine time* (`Global_Clock`, in ps) moves only when events run. *Real time* (`now_seconds()`) moves by itself. A visual simulator has to keep them in step, or nobody can follow the circuit. The engine also shares one thread with the window, so while it works, nothing is drawn.
+
+**The slice.** `run_slice` works for at most 4 ms and returns; `task_manager` then sleeps for at least 1 ms, and the window draws and handles clicks. `run_slice` never waits and `task_manager` never works (except when no clock runs, see below).
+
+**The scale turns engine time into real time.** Engine time is in picoseconds, real time in seconds. Nothing links them until a rate is chosen:
+
+    pace_scale = DELAY / cycle        real seconds per ps; DELAY = 1 / watch speed, cycle = HIGH + LOW of the fastest clock
+
+With a 10,000 ps cycle at 10 cycles/s, 1 ps lasts 0.00001 s on screen, so a flip every 5,000 ps comes every 0.05 s. The scale is what makes a flip *wait*. With a scale of 0 every flip is due at once and the engine runs as fast as it can, so the watch speed means nothing. It changes only what is seen: the order and the engine times of all events stay the same.
+
+**The anchor says where to count from.** The scale converts a length of time, not a moment. `anchor_engine_time` and `anchor_real_time` are one moment written on both clocks:
+
+    due = anchor_real_time + (task.time - anchor_engine_time) * pace_scale
+
+`due` is the earliest real time at which a flip may run, not a deadline. Every flip is measured from the anchor and not from the previous flip, so small delays in waking up do not add up. A new watch speed or clock delay sets a new anchor; otherwise the new rate would also apply to the time already passed.
+
+**The three checks, at every clock flip**
+
+| Check | Meaning | What happens | Keeps |
+|---|---|---|---|
+| `now > end` | the 4 ms are used up | return 0, go on in the next slice | the window alive |
+| `due > now + 0.001` | the engine is ahead | return the time left, sleep | the chosen speed |
+| `now > due + 0.25` | the engine is far behind | move the anchor to now, run the flip | the clock watchable |
+
+Between the last two (up to 1 ms early or 0.25 s late) the flip simply runs, so small delays are caught up. Gates never wait: they react as soon as they reach the front of the queue. Between flips the 4 ms are checked every 64 events.
+
+**Why the anchor has to move.** After a freeze many flips are overdue. With the old anchor none of them waits, so they fill the slices one after another. The window draws only between slices and shows each gate's latest value, so the user sees one jump instead of the steps. A counter goes from 5 to 15 and the simulator has lost what it is for: showing the change. If a circuit is always too heavy for the chosen speed, the engine would also chase real time forever. Moving the anchor gives up the lost real time and nothing else: no flip is skipped.
+
+**Measured** (Ryzen 7 9700X, one run each; "never moves" is a temporary build without the third check)
+
+| | Anchor moves | Anchor never moves |
+|---|---:|---:|
+| 1 gate, 100 cycles/s, 1 s freeze: flips in the first 3 ms after it | 1 | 200 |
+| 300,000 gates, 10 cycles/s, 0.6 s freeze: flips in the first 0.25 s after it | 5 | 17 |
+| the same: back in step with real time | never, stays 12 flips behind | after about 0.25 s |
+
+The scale, on a clock with one gate:
+
+| Watch speed | `pace_scale` (s per ps) | Flips per second |
+|---|---:|---:|
+| 10 cycles/s | 0.00001 | 19 |
+| 100 cycles/s | 0.000001 | 199 |
+| no limit (`DELAY` = 0) | 0 | about 23 million |
+
+**Limits**
+* 4 ms, 1 ms, 50 ms (longest sleep, so changes are noticed) and 0.25 s are judgements, not measured best values.
+* Above roughly 30 cycles/s the screen cannot show every flip in any case: the window looks for changes about 60 times a second.
+* With several clocks the fastest one sets the scale, and all share one anchor, so they keep their ratio.
+* Without a running clock there is no cycle to scale. `task_manager` then runs one batch of waiting events every `DELAY / 10` seconds.
 
 ## 4. Designs for open work (moved word for word from `TODO.md`, 2026-12-22)
 

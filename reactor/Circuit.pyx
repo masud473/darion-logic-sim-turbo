@@ -423,7 +423,8 @@ cdef class Circuit:
 
     cpdef void reveal(self, list gatelist, list cut):
         '''Undo hide(), given the same gates and the list it returned: bring the gates back, reconnect the cut wires, then let their sources
-        propagate together, in one wave. A latch that stayed may settle to another value than before.'''
+        propagate together, in one wave. A latch that stayed may settle to another value than before.
+        Undo several hide() calls newest first, as the app's undo does: a pin rewired in between would get two wires.'''
         cdef Gate pin, source
         cdef int index, old
         for gate in reversed(gatelist):
@@ -1743,8 +1744,10 @@ cdef class Circuit:
                     break
         return count
 
+    # ── Only for testing: the app does not use toggle_timed, step_timed, batch_toggle_timed or run_clock_timed ──
     cpdef void toggle_timed(self, int target, int value, unsigned long long delay = 0):
-        '''Toggle a variable and schedule its event into the priority queue at Global_Clock + delay.'''
+        '''Only for testing. Toggle a variable and schedule its event into the priority queue at Global_Clock + delay.
+        The value changes at once, so book one future change per input at a time.'''
         cdef CPP_Gate* info = &self.gate_infolist[target]
         cdef unsigned long long event_time
         if info.flags & FLAG_SCHEDULED:
@@ -1757,12 +1760,12 @@ cdef class Circuit:
             self.time_queue.push(Task(target, event_time))
 
     cpdef unsigned long long step_timed(self, int target, int value, unsigned long long delay = 0):
-        '''Convenience function: toggle_timed and immediately drain the priority queue until empty.'''
+        '''Only for testing. toggle_timed and immediately drain the priority queue until empty.'''
         self.toggle_timed(target, value, delay)
         return self.drain_timed_queue()
 
     cpdef unsigned long long batch_toggle_timed(self, list batch, unsigned long long delay = 0):
-        '''Schedule a batch of (target, value) toggles and drain the priority queue until empty.'''
+        '''Only for testing. Schedule a batch of (target, value) toggles and drain the priority queue until empty.'''
         cdef tuple pair
         for pair in batch:
             self.toggle_timed(pair[0], pair[1], delay)
@@ -1777,7 +1780,7 @@ cdef class Circuit:
         return self.time_queue.empty()
 
     cpdef unsigned long long run_clock_timed(self, int clk_target, unsigned int cycles, unsigned long long half_period = 0):
-        '''Toggle a clock for N complete cycles (0 -> 1 -> 0) synchronously in pure C++.'''
+        '''Only for testing. Toggle a clock for N complete cycles (0 -> 1 -> 0) synchronously in pure C++.'''
         cdef unsigned int i
         cdef unsigned long long total_tasks = 0
         for i in range(cycles):

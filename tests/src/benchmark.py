@@ -34,7 +34,6 @@ import argparse
 import gc
 import subprocess
 import shutil
-from pathlib import Path
 
 _SCRIPT_DIR    = os.path.dirname(os.path.abspath(__file__))
 _TESTS_DIR     = os.path.dirname(_SCRIPT_DIR)
@@ -44,45 +43,13 @@ sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _TESTS_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
 
-def send_perf_ctrl(cmd):
-    try:
-        if os.path.exists("/tmp/rx_perf_ctrl"):
-            flags = os.O_WRONLY
-            if hasattr(os, 'O_NONBLOCK'):
-                flags |= os.O_NONBLOCK
-            fd = os.open("/tmp/rx_perf_ctrl", flags)
-            os.write(fd, (cmd + "\n").encode())
-            os.close(fd)
-    except Exception:
-        pass
+from common import VPI_DIR, VPI_TIMER_VPI, build_vpi_timer, get_v_files
+from perf_control import start_perf, send_perf_ctrl, write_report   # tests/src is on sys.path (above)
 
 
 # ===========================================================================
 # 1. ICARUS VERILOG HARNESS RUNNER
 # ===========================================================================
-
-_VPI_DIR       = os.path.join(_SCRIPT_DIR, "harness_build") if os.path.exists(os.path.join(_SCRIPT_DIR, "harness_build")) else os.path.join(_PROJECT_ROOT, "harness_build")
-_VPI_TIMER_C   = os.path.join(_VPI_DIR, "vpi_timer.c")
-_VPI_TIMER_VPI = os.path.join(_VPI_DIR, "vpi_timer.vpi")
-
-
-def build_vpi_timer() -> bool:
-    """Compile vpi_timer.c -> vpi_timer.vpi using iverilog-vpi if not already built."""
-    if os.path.exists(_VPI_TIMER_VPI):
-        return True
-    if not os.path.exists(_VPI_TIMER_C):
-        return False
-    if not shutil.which("iverilog-vpi"):
-        return False
-    try:
-        res = subprocess.run(
-            ["iverilog-vpi", "vpi_timer.c"],
-            cwd=_VPI_DIR,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-        )
-        return res.returncode == 0 and os.path.exists(_VPI_TIMER_VPI)
-    except Exception:
-        return False
 
 def parse_verilog_ports(v_file: str):
     """Extract module name, input ports, and output ports from an ISCAS Verilog file."""
@@ -241,7 +208,7 @@ def run_icarus_harness(v_file: str, vectors: int, warmup: int, use_perf: bool = 
 
         # 5. Execution (vvp) — load VPI module if available
         if use_vpi:
-            run_cmd = ["vvp", "-M", _VPI_DIR, "-mvpi_timer", vvp_file]
+            run_cmd = ["vvp", "-M", VPI_DIR, "-mvpi_timer", vvp_file]
         else:
             run_cmd = ["vvp", vvp_file]
 
@@ -266,8 +233,7 @@ def run_icarus_harness(v_file: str, vectors: int, warmup: int, use_perf: bool = 
         total_ms_overall = (t_end_total - t_start_total) / 1_000_000.0
 
         if use_perf and use_vpi and os.path.exists(perf_data):
-            with open(perf_txt, "w") as f:
-                subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
+            write_report(perf_data, perf_txt)
             for p in (perf_data, perf_data + ".old"):
                 if os.path.exists(p):
                     try: os.remove(p)
@@ -439,8 +405,7 @@ def run_verilator_harness(v_file: str, vectors: int, warmup: int, use_perf: bool
         run_ms = (t_run_end - t_run_start) / 1_000_000.0
 
         if use_perf and os.path.exists(perf_data):
-            with open(perf_txt, "w") as f:
-                subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
+            write_report(perf_data, perf_txt)
             for p in (perf_data, perf_data + ".old"):
                 if os.path.exists(p):
                     try: os.remove(p)
@@ -745,25 +710,16 @@ class VerilogRunner:
             perf_txt = f"perf_{self.mode}_prop_{os.path.basename(getattr(self, 'filepath', 'unknown'))}.txt"
 
             if use_perf:
-                fifo_path = "/tmp/rx_perf_ctrl"
-                if not os.path.exists(fifo_path):
-                    try: os.mkfifo(fifo_path)
-                    except Exception: pass
-                cmd = ["perf", "record", "-D", "-1", "-m", "32", "--control=fifo:/tmp/rx_perf_ctrl", "-p", str(os.getpid()), "-o", perf_data]
-                if perf_events:
-                    cmd.extend(["-e", perf_events])
-                perf_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                time.sleep(0.1)
+                perf_proc = start_perf(perf_data, perf_events)
 
-            send_perf_ctrl("enable")
+            send_perf_ctrl("enable", perf_proc)
             propagate_ms = self.circuit.batch_toggle(flat_measured_batches, batch_size, use_perf) if flat_measured_batches else 0.0
-            send_perf_ctrl("disable")
+            send_perf_ctrl("disable", perf_proc)
 
             if use_perf and perf_proc:
                 perf_proc.terminate()
                 perf_proc.wait()
-                with open(perf_txt, "w") as f:
-                    subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
+                write_report(perf_data, perf_txt)
                 for p in (perf_data, perf_data + ".old"):
                     if os.path.exists(p):
                         try: os.remove(p)
@@ -817,25 +773,16 @@ class VerilogRunner:
                 perf_txt = f"perf_{self.mode}_sweep_{os.path.basename(getattr(self, 'filepath', 'unknown'))}.txt"
 
                 if use_perf:
-                    fifo_path = "/tmp/rx_perf_ctrl"
-                    if not os.path.exists(fifo_path):
-                        try: os.mkfifo(fifo_path)
-                        except Exception: pass
-                    cmd = ["perf", "record", "-D", "-1", "-m", "32", "--control=fifo:/tmp/rx_perf_ctrl", "-p", str(os.getpid()), "-o", perf_data]
-                    if perf_events:
-                        cmd.extend(["-e", perf_events])
-                    perf_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    time.sleep(0.1)
+                    perf_proc = start_perf(perf_data, perf_events)
 
-                send_perf_ctrl("enable")
+                send_perf_ctrl("enable", perf_proc)
                 sweep_ms = sweep_runner.circuit.batch_toggle(flat_sweep_measured, batch_size, use_perf) if flat_sweep_measured else 0.0
-                send_perf_ctrl("disable")
+                send_perf_ctrl("disable", perf_proc)
 
                 if use_perf and perf_proc:
                     perf_proc.terminate()
                     perf_proc.wait()
-                    with open(perf_txt, "w") as f:
-                        subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
+                    write_report(perf_data, perf_txt)
                     for p in (perf_data, perf_data + ".old"):
                         if os.path.exists(p):
                             try: os.remove(p)
@@ -939,21 +886,6 @@ def internal_worker_main(filepath: str, mode: str, vectors: int, warmup: int, op
 # 4. MAIN CONTROLLER & REPORTING
 # ===========================================================================
 
-def get_v_files(target):
-    if not os.path.exists(target):
-        if os.path.exists(os.path.join(_TESTS_DIR, target)):
-            target = os.path.join(_TESTS_DIR, target)
-        elif os.path.exists(os.path.join(_PROJECT_ROOT, target)):
-            target = os.path.join(_PROJECT_ROOT, target)
-    if os.path.isfile(target) and target.endswith('.v'):
-        return [target]
-    v_files = []
-    for root, _, files in os.walk(target):
-        for f in files:
-            if f.endswith('.v') and not f.endswith('_base_tb.v') and not f.endswith('_tb.v'):
-                v_files.append(os.path.join(root, f))
-    return sorted(v_files, key=os.path.getsize)
-
 
 def main():
     parser = argparse.ArgumentParser(
@@ -1026,80 +958,12 @@ def main():
 
     # ── Connected Verifier Pass ──────────────────────────────────────────────
     if run_verify:
-        try:
-            from tests.src.verifier import verify_circuit
-        except ImportError:
-            try:
-                from tests.verifier import verify_circuit
-            except ImportError:
-                from verifier import verify_circuit
-
-        v_count_default = args.verify_vectors if args.verify_vectors is not None else min(max(args.vectors - args.warmup, 1), 1000)
-
-        if not getattr(args, 'json', False):
-            print("=" * 105)
-            print("  UNIFIED ISCAS COMBINATIONAL STATE VERIFICATION SUITE")
-            print(f"  Vectors/Circuit : {args.vectors:,} (verified: {v_count_default:,}) | Seed: 42 | Base Model: Icarus Verilog / Verilator")
-            print("=" * 105)
-            print(f"| {'Circuit':<18} | {'Inputs':<8} | {'Outputs':<8} | {'Vectors':<10} | {'Passed':<10} | {'Failed':<8} | {'Status':<8} |")
-            print(f"|{'-'*20}|{'-'*10}|{'-'*10}|{'-'*12}|{'-'*12}|{'-'*10}|{'-'*10}|")
-            sys.stdout.flush()
-
-        for filepath in v_files:
-            fn = os.path.basename(filepath)
-            _, inputs, outputs = parse_verilog_ports(filepath)
-            curr_v_count = args.verify_vectors if args.verify_vectors is not None else min(max(args.vectors - args.warmup, 1), 1000)
-            rng = random.Random(42)
-            total_needed = args.warmup + curr_v_count
-            all_vecs = [[rng.randint(0, 1) for _ in range(len(inputs))] for _ in range(total_needed)]
-            tb_vecs = all_vecs[args.warmup : args.warmup + curr_v_count]
-
-            v_report = verify_circuit(
-                filepath,
-                vectors=tb_vecs,
-                use_engine=args.engine,
-                use_rx_prop=args.rx_prop,
-                use_rx_sweep=args.rx_sweep,
-                use_reactor_oop=args.rx_oop,
-                use_icarus=args.icarus,
-                use_verilator=getattr(args, 'verilator', True),
-                optimize=optimize
-            )
-
-            status_col = f"\033[92mPASS\033[0m{' ' * 4}" if v_report["status"] == "PASS" else f"\033[91mFAIL\033[0m{' ' * 4}"
-            row_str = (
-                f"| {v_report['circuit']:<18} | "
-                f"{v_report['inputs_count']:<8} | "
-                f"{v_report['outputs_count']:<8} | "
-                f"{v_report['total_vectors']:<10,} | "
-                f"{v_report['pass_count']:<10,} | "
-                f"{v_report['fail_count']:<8} | "
-                f"{status_col} |"
-            )
-
-            if not getattr(args, 'json', False):
-                print(row_str)
-                sys.stdout.flush()
-
-            if v_report["status"] != "PASS" or v_report["fail_count"] > 0:
-                if not getattr(args, 'json', False):
-                    mm = v_report['mismatches'][0]
-                    print(f"  └─> First mismatch at vector #{mm['vector_id']}:")
-                    print(f"      Inputs applied: {mm['inputs']}")
-                    print(f"      Expected ({mm.get('ref_source')}): {mm['expected']}")
-                    for be_key in ('icarus_actual', 'verilator_actual', 'engine_actual', 'rx_prop_actual', 'rx_sweep_actual', 'reactor_oop_actual'):
-                        if be_key in mm and mm[be_key] != "SKIPPED":
-                            print(f"      {be_key.replace('_actual', '')}: {mm[be_key]}")
-                    print("[-] Aborting: benchmark execution halted due to verification error.")
-                sys.exit(1)
-
+        from verifier import verify_before_benchmark
+        verify_before_benchmark(v_files, args, optimize)
         if not run_bench:
             if not getattr(args, 'json', False):
                 print(f"\n[+] Verifier mode completed successfully for {len(v_files)} circuit(s). No benchmarks requested.")
             sys.exit(0)
-        else:
-            if not getattr(args, 'json', False):
-                print()
 
     W = 180
     cols1 = (
@@ -1142,7 +1006,7 @@ def main():
     md_lines.append("")
     md_lines.append(f"- **Total vectors**: {args.vectors:,} (Warmup: {args.warmup:,}, Measured: {measured:,})")
     md_lines.append(f"- **Circuits**: {len(v_files)}")
-    md_lines.append(f"- **Icarus VPI**: {'enabled' if os.path.exists(_VPI_TIMER_VPI) else 'disabled'}")
+    md_lines.append(f"- **Icarus VPI**: {'enabled' if os.path.exists(VPI_TIMER_VPI) else 'disabled'}")
     md_lines.append("")
     md_lines.append(cols1)
     md_lines.append(sep)
@@ -1263,7 +1127,7 @@ def main():
             "# Unified 3-Engine Logic Simulator Benchmark", "",
             f"- **Total vectors**: {args.vectors:,} (Warmup: {args.warmup:,}, Measured: {measured:,})",
             f"- **Circuits**: {len(v_files)}",
-            f"- **Icarus VPI**: {'enabled' if os.path.exists(_VPI_TIMER_VPI) else 'disabled'}", ""
+            f"- **Icarus VPI**: {'enabled' if os.path.exists(VPI_TIMER_VPI) else 'disabled'}", ""
         ]
         _print_speedup_report(all_results, md_lines)
 

@@ -257,7 +257,7 @@
 * **Code:** `reactor/Circuit.pyx` (`sweep`).
 
 ### Claim 6: Inertial delay glitch absorption: Supported
-* See `Timing_Report.md`. Known defect B8 (phantom flip re-stamping `gate_clocks`) is listed there.
+* See `Timing_Report.md`. B8 (two changes in the same tick count as one just after the other) is described there as a property of the model.
 
 ### Claim 7: Decoupled visual interface (engineering, not research)
 * The UI holds integer gate indices, and changed gates are reported through a `visual_queue` deque. The simulation core is single-threaded and cooperative (asyncio), so there is no concurrency for the "lockless / no thread locking" wording to apply to. This is sound design but is not a research contribution.
@@ -342,7 +342,7 @@ All numbers below were reproduced on this machine unless marked otherwise. Bench
 ## 4. Verification and Soundness
 
 * **Combinational:** `tests/src/verifier.py`, all engines against random vectors.
-* **Sequential:** `tests/src/verifier_iwls.py`. b14 and b15 were re-run at 3,000 vectors against Icarus and Verilator: **all pass**.
+* **Sequential:** `tests/src/verifier.py` (until 2026-12-25 `verifier_iwls.py`). b14 and b15 were re-run at 3,000 vectors against Icarus and Verilator: **all pass**.
 * **Scope limits of the original verifier:** primary outputs only; reference `X` bits count as matches; 100 vectors by default; reset deasserted while the benchmark stimulus randomizes it. The extended verifier below addresses each of these.
 * **Extended verification (`tests/verify_state.py`):** compares **every flip-flop's Q plus all primary outputs** on every vector, with Darion run in the benchmark configurations (rx-prop = BFS layout, rx-sweep = DFS layout), against Icarus (4-state golden reference) and Verilator (2-state). The netlist is rewritten to expose each flop's Q as an extra port for the references; Darion's flop IC output is read directly. Two stimuli: `bench` (all inputs and reset uniformly random) and `run` (reset deasserted, inputs toggling with probability 0.1). Results:
 

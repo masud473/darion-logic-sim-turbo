@@ -2,7 +2,7 @@
 """
 Extended sequential verification for IWLS-2005 netlists: primary outputs AND internal flop state.
 
-What it adds over tests/src/verifier_iwls.py
+What it adds over tests/src/verifier.py
   * compares the Q of every flip-flop (not only primary outputs): the netlist is rewritten so each DFF's
     Q net is also an extra 1-bit output port for the Icarus and Verilator references, and Darion's
     flop IC output is read directly;
@@ -49,7 +49,7 @@ for p in (os.path.join(HERE, "src"), HERE, ROOT, os.environ.get("REACTOR_DIR") o
 import Const      # noqa: E402
 import Circuit    # noqa: E402
 import iwls_sequential_harness as H   # noqa: E402
-import verifier_iwls as V             # noqa: E402
+import verifier as V                  # noqa: E402
 import benchmark_iwls as B            # noqa: E402
 from reset_hold import reset_holds, hold, assert_reset   # noqa: E402
 
@@ -94,7 +94,7 @@ def make_state_netlist(src, dst):
 
 
 # --------------------------------------------------------------------------------------
-# stimulus (same warmup as verifier_iwls.py)
+# stimulus (same warmup as verifier.py)
 # --------------------------------------------------------------------------------------
 def make_vectors(n_in, clk_idx, holds, logical, stim, seed=42, extra_clks=()):
     """extra_clks (--all-clocks): secondary clock inputs. Each logical cycle becomes one data vector
@@ -169,7 +169,7 @@ def run_icarus(vfile, phys, init_zero=False):
     base = os.path.splitext(vfile)[0]
     tb, vvp, vec, out = base + "_tb.v", base + ".vvp", base + "_in.txt", base + "_out.txt"
     open(vec, "w").write("\n".join("".join(map(str, reversed(v))) for v in phys) + "\n")
-    V.generate_icarus_verifier_tb(vfile, tb, vec, out, len(phys))
+    V.generate_icarus_tb(vfile, tb, vec, out, len(phys))
     # iverilog's scanner overflows on one $fdisplay listing thousands of outputs: write them in chunks
     text = open(tb).read()
     m = re.search(r'\$fdisplay\(outfile, "((?:%b)+)", (.*?)\);\n', text, re.S)
@@ -194,7 +194,7 @@ def run_verilator(vfile, phys, original_udp=False):
     tb, vec, out, obj = base + "_vl.cpp", base + "_vl_in.txt", base + "_vl_out.txt", base + "_vl_obj"
     module, ports, flat_in, flat_out, _, _ = H.parse_iwls_ports(vfile)
     open(vec, "w").write("\n".join("".join(map(str, v)) for v in phys) + "\n")
-    V.generate_verilator_verifier_tb(vfile, tb, module, ports, flat_in, flat_out)
+    V.generate_verilator_tb(vfile, tb)
     gsc = H.find_gsclib_path(vfile)
     if not original_udp:
         gsc = H.verilator_gsclib(gsc, base + "_gsclib_verilator.v")
@@ -429,6 +429,7 @@ def compare_trace(name, got, ref, start):
 
 
 def workload_tv80(cycles):
+    """Returns 1 if a RAM check fails or a bus bit differs from Icarus, else 0"""
     work = tempfile.mkdtemp(prefix="tv80_")
     try:
         ic_trace, ic_mem, _, _ = run_icarus_tv80(work, cycles)
@@ -437,9 +438,10 @@ def workload_tv80(cycles):
         print(f"  Icarus (golden): RAM check mem[8000h+i]==i for i<64 and mem[8100h]==55h: {'PASS' if ic_mem == expect else 'FAIL ' + str(ic_mem[:6])}")
         trace, mem, ms = run_darion_tv80(cycles)
         print(f"  Darion gate-level flops: RAM check {'PASS' if mem == expect else 'FAIL'}")
-        compare_trace("Darion vs Icarus", trace, ic_trace, 2 * RESET_CYCLES + 4)
+        mismatches = compare_trace("Darion vs Icarus", trace, ic_trace, 2 * RESET_CYCLES + 4)
         x = sum(r.count("x") for r in ic_trace[2 * RESET_CYCLES + 4:]) / max(1, sum(len(r) for r in ic_trace[2 * RESET_CYCLES + 4:]))
         print(f"  Icarus X after reset: {x * 100:.2f}% of traced bus bits; Darion engine time (batch_toggle only): {ms:.1f} ms")
+        return int(mismatches > 0 or mem != expect or ic_mem != expect)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

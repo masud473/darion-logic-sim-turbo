@@ -20,10 +20,11 @@ import time
 import random
 import shutil
 import subprocess
-from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from reset_hold import reset_holds, hold
+from common import VPI_DIR, build_vpi_timer
+from perf_control import write_report
 
 _SCRIPT_DIR   = os.path.dirname(os.path.abspath(__file__))
 _TESTS_DIR    = os.path.dirname(_SCRIPT_DIR)
@@ -32,16 +33,6 @@ _PROJECT_ROOT = os.path.dirname(_TESTS_DIR)
 sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _TESTS_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
-
-# VPI timer paths
-_VPI_DIR = (
-    os.path.join(_PROJECT_ROOT, "harness_build")
-    if os.path.exists(os.path.join(_PROJECT_ROOT, "harness_build"))
-    else os.path.join(_SCRIPT_DIR, "harness_build")
-)
-_VPI_TIMER_C   = os.path.join(_VPI_DIR, "vpi_timer.c")
-_VPI_TIMER_VPI = os.path.join(_VPI_DIR, "vpi_timer.vpi")
-
 
 # ---------------------------------------------------------------------------
 # Helpers & Library Locator
@@ -174,25 +165,6 @@ def verilator_make_jobs(obj_dir: str) -> int:
         return cpus
     per_job = max(512 << 20, int(biggest * 1.7 * 1024))   # about 1.7 GB of compiler memory per MB of source
     return max(1, min(cpus, int(avail * 0.8) // per_job))
-
-
-def build_vpi_timer() -> bool:
-    """Compile vpi_timer.c -> vpi_timer.vpi using iverilog-vpi if not already built."""
-    if os.path.exists(_VPI_TIMER_VPI):
-        return True
-    if not os.path.exists(_VPI_TIMER_C):
-        return False
-    if not shutil.which("iverilog-vpi"):
-        return False
-    try:
-        res = subprocess.run(
-            ["iverilog-vpi", "vpi_timer.c"],
-            cwd=_VPI_DIR,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-        )
-        return res.returncode == 0 and os.path.exists(_VPI_TIMER_VPI)
-    except Exception:
-        return False
 
 
 # ---------------------------------------------------------------------------
@@ -470,8 +442,8 @@ def run_icarus_harness_iwls(v_file: str, vectors: int, warmup: int,
 
         # Run with vvp
         run_cmd = ["vvp"]
-        if use_vpi and os.path.exists(_VPI_TIMER_VPI):
-            run_cmd.extend(["-M", _VPI_DIR, "-m", "vpi_timer"])
+        if use_vpi:
+            run_cmd.extend(["-M", VPI_DIR, "-m", "vpi_timer"])
         run_cmd.append(vvp_file)
         original_run_cmd = list(run_cmd)
 
@@ -496,9 +468,7 @@ def run_icarus_harness_iwls(v_file: str, vectors: int, warmup: int,
             t_run_end = time.perf_counter_ns()
             run_ms = (t_run_end - t_run_start) / 1_000_000.0
         elif use_perf and os.path.exists(perf_data):
-            rep = subprocess.run(["perf", "report", "-i", perf_data, "--stdio"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            with open(perf_txt, 'w', encoding='utf-8') as f:
-                f.write(rep.stdout)
+            write_report(perf_data, perf_txt)
             for p in (perf_data, perf_data + ".old"):
                 if os.path.exists(p):
                     try: os.remove(p)
@@ -792,8 +762,7 @@ def run_verilator_harness_iwls(v_file: str, vectors: int, warmup: int,
             t_run_end = time.perf_counter_ns()
             run_ms = (t_run_end - t_run_start) / 1_000_000.0
         elif use_perf and os.path.exists(perf_data):
-            with open(perf_txt, "w") as f:
-                subprocess.run(["perf", "report", "-i", perf_data], stdout=f, stderr=subprocess.DEVNULL)
+            write_report(perf_data, perf_txt)
             for p in (perf_data, perf_data + ".old"):
                 if os.path.exists(p):
                     try: os.remove(p)

@@ -3,6 +3,57 @@
 What changed, newest first. Each entry also says what was left out on purpose and what is still open.
 Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
 
+## 2026-12-25: Test scripts merged
+
+About 2,300 lines fewer in `tests/`, same results: identical verifier reports on c880, s5378 and b14, identical evaluation counts on s27, s5378, b14 and spi.
+
+### Changed
+- `verifier.py` now covers all suites and finds the suite from the netlist.
+- The clocked runner that `benchmark_89.py` and `benchmark_iwls.py` each had is now one class in `tests/src/sequential_runner.py`.
+- Small helpers that existed three to six times are in `tests/src/common.py`.
+- The `--verify` pass of the three benchmark scripts is one function. It checks every circuit before it stops, and `benchmark.py` now verifies with the verifier's own random vectors.
+- The verifier's temporary files go to the system's temporary folder, not next to the netlists.
+- In the verifier's JSON, `reactor_oop` is now `rx_oop`, as in the other scripts. `--dump-json` is gone, use `--output`.
+
+### Fixed
+- On IWLS circuits the verifier said PASS when an engine had crashed. It now says FAIL and shows the error. The outdated Python `engine/` crashes there, so use `--no-engine`.
+- The verifier crashed on ISCAS circuits when `reactor_oop` was not built. It now skips that engine and says so.
+
+### Removed
+- `verifier_89.py` and `verifier_iwls.py`.
+
+### Not done
+- The report and command-line parts of the three benchmark scripts still overlap.
+- `integrity_test.py`, `test_timing.py`, `cache_test.py` and `cache_perf.py` were not touched. `cache_test.py` still has its own older `perf` switch.
+
+## 2026-12-25: Tests
+
+### Added
+- `tests/run_checks.py`: the regular checks in one command (integrity, both timing suites, RISC-V, tv80), about 20 seconds.
+- `tests/riscv_test.py`: six programs on six gate-level RISC-V systems, checked against an emulator, in propagate and sweep. The netlists are generated on the first run, so none are kept in git.
+
+### Fixed
+- `perf` reports could come out empty, because `perf` was switched on before it was listening. The benchmark scripts now wait until it confirms, and a report without samples says so (`tests/src/perf_control.py`).
+- `verify_state.py --workload tv80` reported success even after a mismatch. It now returns an error.
+
+### Not done
+- Projects with ICs saved before 2026-09-05 are not converted, on purpose.
+- Verilator is not part of the regular checks.
+
+## 2026-12-25: Clock loop cleanup
+
+### Changed
+- The two saved times in `run_slice` are now called `anchor_engine_time` and `anchor_real_time`: one moment, written on the engine's clock and on the real clock.
+- `toggle_timed`, `step_timed`, `batch_toggle_timed` and `run_clock_timed` are marked as only for testing.
+- `reveal()` says that several deletes must be undone newest first. The app's undo already does that.
+- `research/Design_Notes.md` section 3b explains the slices, the scale and the anchors, with measurements.
+
+### Removed
+- A check in `run_slice` for simulated time starting over. With 64-bit time it cannot happen.
+
+### Not done
+- `reveal()` does not refuse a wrong order, it only documents it.
+
 ## 2026-12-24: Clocks and simulated time
 
 ### Fixed
@@ -42,7 +93,7 @@ Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history
 - `toggle_timed`: several future changes on one input still lose the ones in between. Only tests use it.
 - Timing diagram: plain inputs, such as a reset button, are still not recorded.
 - Projects saved before 2026-09-05 with ICs in them use old gate numbers (IC input pin 9, now 8). They load without IC input pins, and are not converted.
-- Still open in `TODO.md`: B8 (two inputs changing in the same tick).
+- B8 (two inputs changing in the same tick): not changed. Since 2026-12-25 described as a property of the delay model, not a bug (`research/Timing_Report.md`).
 
 ## 2026-12-24: Properties panel
 

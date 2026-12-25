@@ -27,6 +27,8 @@ sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _TESTS_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
 
+from common import get_v_files
+
 def find_gsclib_path(start_path: str = "") -> str:
     """Locate GSCLib_3.0.v in the repository."""
     if os.environ.get("DARION_GLS_FLOPS"):
@@ -462,20 +464,6 @@ def measure_verilator_ram(v_file: str) -> dict:
             try: shutil.rmtree(obj_dir)
             except: pass
 
-
-def get_v_files(target):
-    if not os.path.exists(target):
-        if os.path.exists(os.path.join(_TESTS_DIR, target)):
-            target = os.path.join(_TESTS_DIR, target)
-        elif os.path.exists(os.path.join(_PROJECT_ROOT, target)):
-            target = os.path.join(_PROJECT_ROOT, target)
-    if os.path.isfile(target) and target.endswith('.v'): return [target]
-    v_files = []
-    for r, _, fs in os.walk(target):
-        for f in fs:
-            if f.endswith('.v') and not f.endswith('_tb.v') and not f.endswith('_helper.v') and f != 'GSCLib_3.0.v':
-                v_files.append(os.path.join(r, f))
-    return sorted(v_files, key=os.path.getsize)
 
 def _parse_mem(res):
     if res.returncode == 0:

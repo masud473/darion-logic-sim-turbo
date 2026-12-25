@@ -31,7 +31,6 @@ Supported Benchmark Datasets:
 
 import os
 import sys
-import re
 import glob
 import time
 import json
@@ -52,6 +51,7 @@ sys.path.insert(0, _SCRIPT_DIR)
 sys.path.insert(0, _SRC_DIR)
 sys.path.insert(0, _PROJECT_ROOT)
 
+from common import classify_circuit
 from pmu_harness import pmu_harness, PmuStats
 
 def _find_script(name: str) -> str:
@@ -92,26 +92,6 @@ def geo_mean(values):
     valid = [v for v in values if v is not None and v > 0 and not math.isnan(v)]
     if not valid: return 0.0
     return math.exp(sum(math.log(v) for v in valid) / len(valid))
-
-def classify_circuit(path: str) -> str:
-    """Returns 'iwls', 'iscas89', or 'combinational'."""
-    p_lower = path.lower()
-    if "iwls" in p_lower or "gsclib" in p_lower or "/itc99" in p_lower or "/opencores" in p_lower or "/faraday" in p_lower:
-        return "iwls"
-    if "iscas89" in p_lower or re.search(r'/s\d+\.v$', path):
-        return "iscas89"
-    # Content inspection
-    if os.path.isfile(path):
-        try:
-            with open(path, 'r', encoding='utf-8', errors='ignore') as f:
-                content = f.read(8192)
-            if re.search(r'\b(AND2X1|INVX1|BUFX1|DFFSRX1|DFFX1|NOR2X1|NAND2X1|AOI21X1|OAI21X1|MX2X1|XOR2X1|TLATX1)\b', content):
-                return "iwls"
-            if re.search(r'\b(dff|DFF)\b', content):
-                return "iscas89"
-        except Exception:
-            pass
-    return "combinational"
 
 def discover_circuits(target_arg: str, filter_str: str = "", limit: int = None):
     raw_target = SUITE_ALIASES.get(target_arg.lower().strip(), target_arg)
@@ -231,10 +211,10 @@ def cleanup_global_artifacts():
                     pass
 
     # 2. Remove FIFO if leftover
-    fifo = "/tmp/rx_perf_ctrl"
-    if os.path.exists(fifo):
-        try: os.remove(fifo)
-        except Exception: pass
+    for fifo in ("/tmp/rx_perf_ctrl", "/tmp/rx_perf_ack"):
+        if os.path.exists(fifo):
+            try: os.remove(fifo)
+            except Exception: pass
 
     # 3. Sweep circuit suite directories for leftover compile/harness artifacts
     suite_dirs = [
@@ -314,14 +294,9 @@ def run_phase2_verification(c_path: str, c_type: str, verify_vectors: int,
                             engine: bool = True, rx_prop: bool = True, rx_sweep: bool = True,
                             rx_oop: bool = True, icarus: bool = True, verilator: bool = True,
                             raw: bool = False) -> dict:
-    if c_type == "iwls":
-        script = _find_script("verifier_iwls.py")
-    elif c_type == "iscas89":
-        script = _find_script("verifier_89.py")
-    else:
-        script = _find_script("verifier.py")
+    script = _find_script("verifier.py")
 
-    cmd = [sys.executable, script, c_path, "--vectors", str(verify_vectors), "--json"]
+    cmd = [sys.executable, script, c_path, "--suite", c_type, "--vectors", str(verify_vectors), "--json"]
     if raw:
         cmd.append("--raw")
     if not engine:
