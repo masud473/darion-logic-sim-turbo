@@ -404,6 +404,8 @@ cdef class Gate:
             len(self._sources) if self.id!=VARIABLE_ID else self.inputlimit,
             bool(info.flags & FLAG_VALUE) if info.type == VARIABLE_ID else list(self._sources),
             ]
+        if info.type == VARIABLE_ID and (info.inputlimit == INFINITE or any(self.delay_book)):
+            dictionary.append(list(self.delay_book))   # LOW, HIGH and start delay; INFINITE as the input limit marks a clock
         return dictionary
 
     cpdef list partial_data(self):
@@ -426,6 +428,10 @@ cdef class Gate:
         if info.type == VARIABLE_ID:
             if dictionary[VALUE]: info.flags |= FLAG_VALUE
             else: info.flags &= ~FLAG_VALUE
+            if len(dictionary) > VALUE + 1:   # saved with its delays, see full_data()
+                self.delay_book = list(dictionary[VALUE + 1])
+                if dictionary[INPUTLIMIT] == INFINITE:
+                    self.clock()
         else:
             if dictionary[INPUTLIMIT] > 255:
                 raise ValueError(f"gate {self.custom_name!r} has {dictionary[INPUTLIMIT]} inputs; the maximum is 255")
@@ -440,7 +446,7 @@ cdef class Gate:
         self.info.flags |= FLAG_MARK
 
     cpdef bint set_pulse(self, int val, int time_type):
-        if self.id != VARIABLE_ID or time_type < 0 or time_type > 2 or val < 0 or val > 65535:
+        if self.id != VARIABLE_ID or time_type < 0 or time_type > 2 or val < 0:
             return False
         self.delay_book[time_type] = val
         return True

@@ -1,0 +1,68 @@
+# Changelog
+
+What changed, newest first. Each entry also says what was left out on purpose and what is still open.
+Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
+
+## 2026-12-24: Clocks and simulated time
+
+### Fixed
+- **A clock with a delay of 0 froze the app.** 0 now counts as 1 in the engine.
+- **Switching ticking off did not stop the async loop.** The clock stopped flipping but kept booking events. Now it books its next flip only while ticking is on, so the loop runs out of events and ends.
+- **Simulated time started over after 4.29 ms, and with several clocks one could then stop.** Time is now 64-bit and lasts about 213 days. Timed simulation also got about 20% faster (6 circuits, same results), because an event's time and gate are compared as one number.
+- **Simulated time never went back to 0.** It does now when the loop ends, after `simulate()`, and in `reset()` and `clearcircuit()`. While the timing diagram is recording, time keeps going, because the trace needs increasing times. `reset()` and `clearcircuit()` stop the recording.
+- **Switching ticking off and quickly on again made a clock flip from two chains of events.** The older event is now dropped.
+- **An input stayed stuck after unticking "Enable Clock Mode" during ticking.** It accepts clicks again.
+- **The Frequency box did not match the clock.** It set a pause between batches of events, so 100 gave about 6 clock cycles a second, and until it was first changed there was no pause at all. Now it is the number of clock cycles per second on screen. With several clocks it sets the fastest one, and the others keep their ratio. Within 0.2% from 1 to 100,000 on a 60-counter, which could reach about 1.4 million without the box's limit.
+- `writetojson` and `readfromjson` lost the clock setting and the delays. Inputs with delays now save them in one extra field. Other rows keep their format, and older files still load.
+- `clearcircuit()` left waiting events behind that pointed at deleted gates. It drops them now.
+
+### Changed
+- The clock delay boxes show nanoseconds with three decimals. Projects and the engine still store picoseconds.
+- Timing diagram: it can zoom out far enough for the longest run, the ruler shows ns, µs or ms, only the visible part is drawn, and every signal starts at its real level instead of unknown.
+- `complete_task` checks for outdated events once, for gates, clocks and inputs alike.
+- The Frequency box is now called "Watch speed" and counts cycles per second, because it is not the clock's own frequency. The properties panel shows that one as "Clock speed", worked out from HIGH and LOW (5 ns + 5 ns = 100 MHz).
+- It starts at 10 instead of 100. Gates that keep switching without a clock advance ten steps per cycle of that frequency.
+- The async loop (`task_manager`) runs for at most 4 ms, then lets the window update. The `time_limit` list is gone.
+- `reset()` and `clearcircuit()` share a new helper, `stop_runner()`.
+- HIGH and LOW are at least 50 ps in the editor (a 10 GHz clock) and start at 5,000 ps (100 MHz). Old projects saved with 0 get 5,000, and other values below 50 become 50. The engine itself still accepts 1 ps.
+- Clock delays can be up to 2,147,483,647 ps, about 2 ms (was 65,000 in the panel and 65,535 in the engine).
+- `README.md` describes the current evaluation rule instead of the old "book-array".
+
+### Tests
+- New: C6 (stop, restart, quick off and on, `reset()`, `clearcircuit()`), C7 (clocks in `writetojson`) and C8 (real clock rate).
+- Updated for the new behaviour: C5 (delay of 0), G5 (time after the loop ends) and H4 (64-bit time).
+- Timing suites and integrity tests pass, except the known defect B8.
+- The "Enable Clock Mode" fix was checked with a one-off script and has no test in the repo.
+
+### Not done
+- The delay boxes still end at 2,147,483.647 ns (about 2 ms).
+- The build was not tried on Windows. MSVC has no 128-bit numbers, so it uses the older comparison there.
+- Decided against: a separate clock type or a `FLAG_CLOCK` bit. A clock is still an input with `inputlimit = 255`.
+- Python `engine/`: not changed, so it still has the old clock behaviour.
+- `toggle_timed`: several future changes on one input still lose the ones in between. Only tests use it.
+- Timing diagram: plain inputs, such as a reset button, are still not recorded.
+- Projects saved before 2026-09-05 with ICs in them use old gate numbers (IC input pin 9, now 8). They load without IC input pins, and are not converted.
+- Still open in `TODO.md`: B8 (two inputs changing in the same tick).
+
+## 2026-12-24: Properties panel
+
+### Changed
+- The panel sits inside the window, at the top right of the canvas. It opens when the mouse is released and is wide enough for the delay labels.
+
+## 2026-12-24: Delete and undo
+
+### Changed
+- `hide()` returns the wires it cut and `reveal()` takes them back. The undo command keeps that list. Same design in the reactor and the Python engine.
+- In the editor, Delete, Paste and Add only update the canvas. The engine does all the wiring.
+
+### Fixed
+- Undo after clearing the canvas crashed. Clearing the canvas now clears the undo history.
+- Pressing Simulate with an IC on the canvas could raise an `IndexError`.
+- Undo and redo cancel a half-drawn wire first.
+
+### Tests
+- New delete and undo tests in `tests/integrity_test.py`.
+
+### Not done
+- Undoing a delete does not restore the stored bits of flip-flops and latches. This is on purpose.
+- After undoing a single wire removal, a loop can stay unknown until an input that feeds it changes. This is accepted behaviour.

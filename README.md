@@ -94,11 +94,15 @@ This approach provides three major structural advantages:
 
 **Memoization and Forward Evaluation**
 
-A three sized book-array is used to store the states of inputs. If a gate changes its output, it directly modifies this array. Propositional and quantifier logic is utilized to ensure O(1) evaluation, regardless of the input size, without needing to check the states of other gate inputs. Certain components, such as NOT gates and buffer gates, bypass the book array entirely and operate directly on the state of their inputs. The actual goal isn't to just lower the evaluation complexity to O(1) but also reduce Object overhead. For example if an OR gate-A has inputs gate-B & C. then it may seem gate-B | gate-C is O(1) complexity, it actually is for 2 inputs but we have to look back and fetch the input objects from memory, check their outputs and evaluate. This is one of the rare scenarios where time complexity doesn't tell the full story and the actual cost of the operation. We have used a struct and packed the array to it, so it is well within the reach of the CPU, without needing to fetch objects while maintaining the O(1) evaluation complexity even with n inputs.
+Each gate keeps a small counter instead of re-reading its inputs. The counter holds how many inputs are at the value that matters for that gate type: the zeros for AND, NAND and NOT, the ones for OR, NOR, XOR, XNOR and buffers. When a gate's output changes, it adjusts the counter of every gate it feeds by one.
+
+The output then comes from a single rule for every gate type: `output = bool(counter & mask) ^ invert`. The mask keeps the whole counter for most gates and only its lowest bit for XOR and XNOR. The invert bit separates a gate from its opposite, such as OR and NOR. A gate with an unconnected input stays unknown.
+
+This makes an evaluation O(1), whatever the number of inputs. It also avoids a cost that O(1) alone does not show: `B | C` is cheap for two inputs, but the program still has to fetch both input gates from memory to read their outputs. Here the counter, mask and output sit together in the gate's own 24-byte struct, so an evaluation does not touch the input gates at all.
 
 **Clocks and Discrete Event Simulation**
 
-Variables or inputs are converted into clocks, utilizing the book-array to store and control delays. The simulator uses a dedicated Task object that wraps gates (or gate locations) into delayed tasks, which execute when their time is up.
+Variables or inputs can be turned into clocks, each with its own start, HIGH and LOW delay (at least 1). The simulator uses a dedicated Task object that wraps gates (or gate locations) into delayed tasks, which execute when their time is up.
 
 The entire system relies on a priority queue for artificial timing, trying to navigate real-world nanosecond delays. The discrete event simulation system allows users to tweak timings at precise values, modifying clock pulses to see how pulse width solves race conditions.
 

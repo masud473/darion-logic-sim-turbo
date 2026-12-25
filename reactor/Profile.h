@@ -2,6 +2,7 @@
 #ifndef PROFILE_H
 #define PROFILE_H
 #include <algorithm>
+#include <chrono>
 #include <cstddef> // offsetof
 #include <cstdint>
 #include <cstdlib>
@@ -9,6 +10,11 @@
 #include <utility>
 
 struct CPP_Gate;
+
+// Real time in seconds, for pacing the clocks (Circuit.run_slice)
+inline double now_seconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 struct Profile {
   CPP_Gate *target; // offset 0 (8 B) - HOTTEST: downstream gate pointer
@@ -24,14 +30,20 @@ struct Profile {
 // ─── Task ─────────────────────────────────────────────────────────────────
 struct Task {
   int gate_loc;
-  unsigned int time;
+  unsigned long long time; // picoseconds; 64 bits last about 213 days of simulated time
   Task() : gate_loc(-1), time(0) {}
-  Task(int g, unsigned int t) : gate_loc(g), time(t) {}
+  Task(int g, unsigned long long t) : gate_loc(g), time(t) {}
+#ifdef __SIZEOF_INT128__
+  // time and location as one 128-bit number: a single compare, so fewer branch misses in the queue
+  unsigned __int128 key() const { return ((unsigned __int128)time << 64) | (unsigned int)gate_loc; }
+  bool operator>(const Task &other) const { return key() > other.key(); }
+#else // MSVC has no 128-bit integers
   bool operator>(const Task &other) const {
     if (time != other.time)
       return time > other.time;
     return gate_loc > other.gate_loc;
   }
+#endif
 };
 // ──────────────────────────────────────────────────────────────────────────
 

@@ -96,19 +96,22 @@ class AppWindow(QMainWindow):
         self.toolbar = QToolBar("Simulation Control")
         self.addToolBar(self.toolbar)
         
-        self.toolbar.addWidget(QLabel(" Frequency (Hz): "))
+        self.toolbar.addWidget(QLabel(" Watch speed: "))
         self.delay_spinbox = QDoubleSpinBox()
         self.delay_spinbox.setRange(1.0, 100000.0)
         self.delay_spinbox.setSingleStep(1.0)
         self.delay_spinbox.setDecimals(1)
+        self.delay_spinbox.setSuffix(" cycles/s")
+        self.delay_spinbox.setToolTip("How fast you watch the simulation: clock cycles per second on screen (of the fastest clock).\nThe clock's own speed comes from its HIGH and LOW delays.")
         
         current_delay = Const.get_DELAY()
         if current_delay > 0:
             self.delay_spinbox.setValue(1.0 / current_delay)
         else:
-            self.delay_spinbox.setValue(100.0)
+            self.delay_spinbox.setValue(10.0)
             
         self.delay_spinbox.valueChanged.connect(lambda hz: Const.set_DELAY(1.0 / hz if hz > 0 else 1.0))
+        Const.set_DELAY(1.0 / self.delay_spinbox.value())    # the engine starts at 0 (no pause at all), whatever the box shows
         self.toolbar.addWidget(self.delay_spinbox)
     
 

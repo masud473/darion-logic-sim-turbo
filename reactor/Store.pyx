@@ -18,7 +18,7 @@ cdef tuple namelist=(
     'Macro',
 )
 
-cdef object get(int choice, vector[CPP_Gate]& gate_infolist, vector[unsigned int]& gate_clocks, list gate_verse):
+cdef object get(int choice, vector[CPP_Gate]& gate_infolist, vector[unsigned long long]& gate_clocks, list gate_verse):
     '''Get a gate of a given type and add it to the gate_infolist and gate_verse
     for ICs, it does not add to gate_infolist or gate_verse, but instead just returns an IC object'''
     cdef Gate gate

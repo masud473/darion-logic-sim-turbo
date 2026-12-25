@@ -9,6 +9,8 @@ Timing Diagram  ─  real-time oscilloscope viewer
 """
 
 from __future__ import annotations
+from bisect import bisect_left
+from math import log10
 from core.QtCore import *
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QFontMetrics
@@ -16,24 +18,34 @@ from PySide6.QtWidgets import QSizePolicy
 import editor.theme as theme
 
 try:
-    from editor.tools.timing_tracer import tracer
+    from editor.tools.timing_tracer import tracer, VARIABLE_ID, BUFFER_ID, INFINITE
 except ImportError:
-    from timing_tracer import tracer  # type: ignore  (run standalone)
+    from timing_tracer import tracer, VARIABLE_ID, BUFFER_ID, INFINITE  # type: ignore  (run standalone)
 
 # ── Layout constants ───────────────────────────────────────────────────────────
 LABEL_W  = 150      # left column width (px)
 RULER_H  = 28       # ruler at top (px)
 MIN_ROW  = 40       # minimum row height
 MAX_ROW  = 120      # maximum row height
-MIN_PPT  = 0.25     # min pixels-per-time-unit (extreme zoom-out: whole run in view)
-MAX_PPT  = 600.0   # max pixels-per-time-unit (extreme zoom-in: single edge)
-DEF_PPT  = 16.0
+# Zoom, in pixels per picosecond (1 time unit = 1 ps)
+MIN_PPT  = 1e-12    # zoomed out: minutes of simulated time still fit
+MAX_PPT  = 10.0     # zoomed in: a single edge
+DEF_PPT  = 0.02     # one 100 MHz clock cycle (10 ns) is 200 px wide
 WAVE_PAD = 10       # vertical padding inside a waveform row
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Canvas
 # ─────────────────────────────────────────────────────────────────────────────
+def format_time(ps: int, step: int = 0) -> str:
+    """A time as ps, ns, us or ms. All ruler labels share one unit: the one that suits their step."""
+    size = step or ps
+    for unit, name in ((1_000_000_000_000, "s"), (1_000_000_000, "ms"), (1_000_000, "µs"), (1_000, "ns")):
+        if size >= unit:
+            return f"{ps / unit:.3f}".rstrip("0").rstrip(".") + f" {name}"
+    return f"{ps} ps"
+
+
 class TimingCanvas(QWidget):
     """Scrollable waveform drawing area."""
 
@@ -212,15 +224,18 @@ class TimingCanvas(QWidget):
         painter.setFont(font)
         fm   = QFontMetrics(font)
 
-        tick = max(10, int(40 / ppt) * 10)
-        t = 0
+        # smallest step of 1, 2 or 5 x 10^n that leaves at least 80 px between labels
+        need = max(1.0, 80 / ppt)
+        base = 10 ** int(log10(need))
+        tick = next(base * m for m in (1, 2, 5, 10) if base * m >= need)
+        t = int(sx / ppt) // tick * tick    # start at the visible part, not at 0
         while True:
             px = LABEL_W + int(t * ppt) - sx
             if px > W: break
             if px >= LABEL_W:
                 painter.setPen(QPen(C.outline, 1))
                 painter.drawLine(px, RULER_H - 6, px, RULER_H)
-                lbl = str(t)
+                lbl = format_time(t, tick)
                 painter.setPen(QPen(C.text, 1))
                 painter.drawText(px - fm.horizontalAdvance(lbl) // 2,
                                  RULER_H - 9, lbl)
@@ -246,6 +261,13 @@ class TimingCanvas(QWidget):
         def t2px(t: int) -> int:
             return LABEL_W + int(t * ppt) - sx
 
+        # keep only the visible events, plus the one before them for the starting level
+        if events:
+            first = max(0, bisect_left(events, (sx / ppt,)) - 1)
+            last  = bisect_left(events, ((sx + W - LABEL_W) / ppt,)) + 1
+            if last < len(events): max_t = events[last][0]
+            events = events[first:last]
+
         def yval(v: int) -> int:
             if v == 1: return wt
             if v == 0: return wb
@@ -258,7 +280,7 @@ class TimingCanvas(QWidget):
 
         # Build waveform path
         first_t, first_v = events[0]
-        pre_v  = first_v if first_t == 0 else 2
+        pre_v  = first_v if first_t == 0 or first > 0 else 2
         cur_y  = yval(pre_v)
 
         path = QPainterPath()
@@ -290,7 +312,8 @@ class TimingCanvas(QWidget):
                 painter.drawRect(QRectF(t2px(ts), wt, t2px(te) - t2px(ts), wb - wt))
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
-        # Transition dotted markers
+        # Transition dotted markers (skipped when they would run together)
+        if len(events) * 4 > W - LABEL_W: return
         painter.setPen(QPen(sig_col.lighter(150), 1, Qt.PenStyle.DotLine))
         for t, _ in events:
             px = t2px(t)
@@ -464,10 +487,13 @@ class TimingDiagramDialog(QDialog):
         try:
             from core.LogicCore import logic
             start_t = logic.Global_Clock
+            probes  = [g for g in logic.get_components() if g.id == BUFFER_ID or (g.id == VARIABLE_ID and g.inputlimit == INFINITE)]
             logic.recording = True
         except Exception:
-            start_t = 0
+            start_t, probes = 0, []
         tracer.start(start_t)
+        for gate in probes:    # the level every signal starts at
+            tracer.record(gate, start_t)
         self._canvas._follow = True
         self._btn_follow.setChecked(True)
         self._refresh_timer.start()
@@ -542,7 +568,7 @@ class TimingDiagramDialog(QDialog):
             ne  = sum(len(s["events"]) for s in data)
             self._footer.setText(
                 f"  {nc} clock(s)  ·  {np_} probe(s)  "
-                f"·  {ne} transitions  ·  t = 0 – {max_time}"
+                f"·  {ne} transitions  ·  t = 0 – {format_time(max_time)}"
             )
         else:
             self._footer.setText(

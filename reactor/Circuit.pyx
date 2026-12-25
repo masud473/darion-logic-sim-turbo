@@ -8,7 +8,7 @@ import os
 import orjson
 import asyncio
 from libcpp.deque cimport deque
-from Gates cimport Gate, Variable, MacroGate, MacroCore, Profile, Task, vector, CPP_Gate, HitList, pack_gate
+from Gates cimport Gate, Variable, MacroGate, MacroCore, Profile, Task, vector, CPP_Gate, HitList, pack_gate, now_seconds
 from libc.stdlib cimport malloc, free
 from Gates import MACRO_KINDS, macro_map
 from Const cimport *
@@ -260,7 +260,7 @@ cdef class Circuit:
         self.clocks_enabled = enable
         cdef CPP_Gate* gate_info
         cdef Gate gate
-        cdef unsigned int start_delay
+        cdef unsigned long long start_delay
         if enable:
             for gate in self.objlist[VARIABLE_ID]:
                 if gate is not None:
@@ -268,6 +268,7 @@ cdef class Circuit:
                     if gate_info.inputlimit == INFINITE:
                         gate_info.flags |= FLAG_SCHEDULED
                         start_delay = gate.delay_book[PRIMARY] if len(gate.delay_book) > PRIMARY else gate.delay_book[0]
+                        if start_delay == 0: start_delay = 1
                         self.gate_clocks[gate.location] = self.Global_Clock + start_delay
                         self.time_queue.push(Task(gate.location, self.Global_Clock + start_delay))
             if self.runner is None or self.runner.done():
@@ -1179,6 +1180,7 @@ cdef class Circuit:
 
     cpdef void clearcircuit(self):
         '''clear circuit/ purge every item of circuit'''
+        self.stop_runner()
         self.gate_infolist.clear()
         free(self.edge_block)
         self.edge_block = NULL
@@ -1285,6 +1287,18 @@ cdef class Circuit:
                 self.sweep(end_point)
             else:
                 self.propagate(end_point)
+        if self.time_queue.empty() and not self.recording:
+            self.Global_Clock = 0
+
+    cdef void stop_runner(self):
+        '''Stop the async runner, drop every waiting event and set simulated time to 0'''
+        cdef priority_queue[Task, vector[Task], greater[Task]] empty_pq
+        if self.runner is not None and not self.runner.done():
+            self.runner.cancel()
+        self.runner = None
+        self.time_queue.swap(empty_pq)
+        self.recording = False
+        self.Global_Clock = 0
 
     cpdef void custom_simulate(self, list varlist):
         '''simulate the circuit'''
@@ -1312,14 +1326,7 @@ cdef class Circuit:
         cdef Gate g
         set_MODE(DESIGN)
         self.eval_count=0
-        cdef priority_queue[Task, vector[Task], greater[Task]] empty_pq
-        self.time_queue.swap(empty_pq)
-        cdef priority_queue[unsigned int, vector[unsigned int], greater[unsigned int]] empty_tl
-        self.time_limit.swap(empty_tl)
-        if self.runner is not None and not self.runner.done():
-            self.runner.cancel()
-        self.runner = None
-        self.recording = False
+        self.stop_runner()
         _tracer.clear()
         for i in self.get_components():
             if i.id != IC_ID:
@@ -1327,8 +1334,6 @@ cdef class Circuit:
                 g.reset()
             else:
                 (<IC>i).reset()
-        if not self.gate_clocks.empty():
-            memset(self.gate_clocks.data(), 0, self.gate_clocks.size() * sizeof(unsigned int))
 
     cdef void complete_task(self, Task task) noexcept nogil:
         '''Process one task called from the async drain loop on the main thread.'''
@@ -1337,7 +1342,7 @@ cdef class Circuit:
         cdef Profile* profile
         cdef Profile* end
         cdef uint8_t target_output, new_output, curr_logic
-        cdef unsigned int next_time, calc_time
+        cdef unsigned long long next_time, calc_time
         cdef int target_loc
         cdef CPP_Gate* self_info
         cdef CPP_Gate* target
@@ -1345,13 +1350,13 @@ cdef class Circuit:
         cdef int k
 
         cdef CPP_Gate* gate_infolist = self.gate_infolist.data()
-        cdef unsigned int* gate_clocks = self.gate_clocks.data()
+        cdef unsigned long long* gate_clocks = self.gate_clocks.data()
         self_info = &gate_infolist[origin]
         if self_info.type == -1: return
         
+        if task.time < gate_clocks[origin]:
+            return  # a newer event was booked for this gate, input or clock
         if self_info.type != VARIABLE_ID:
-            if task.time < gate_clocks[origin]:
-                return
             if self.recording and self_info.type == BUFFER_ID:
                 with gil:
                     _tracer.record(<Gate>PyList_GET_ITEM(self.gate_verse, origin), self.Global_Clock)
@@ -1398,12 +1403,13 @@ cdef class Circuit:
                 self.time_queue.push(Task(target_loc, calc_time))
             profile.logic = curr_logic
             profile += 1
-        if self_info.inputlimit == INFINITE:
+        # a clock books its next edge only while ticking is on, so the queue can run empty after it is switched off
+        if self_info.inputlimit == INFINITE and (self_info.flags & FLAG_SCHEDULED):
             with gil:
-                next_time = self.Global_Clock + (<Gate>PyList_GET_ITEM(self.gate_verse, origin)).delay_book[self_info.output]
+                next_time = (<Gate>PyList_GET_ITEM(self.gate_verse, origin)).delay_book[self_info.output]
+            next_time = self.Global_Clock + (next_time if next_time > 0 else 1)  # a delay of 0 would never move time forward
             gate_clocks[origin] = next_time
             self.time_queue.push(Task(origin, next_time))
-            self.time_limit.push(next_time + (self.FanOut_delay[self_info.type] * self_info.hitlist.size))
 
     cdef void sync_queue_size(self) noexcept nogil:
         cdef size_t active_gates = self.gate_infolist.size() - self.hidden
@@ -1428,7 +1434,7 @@ cdef class Circuit:
         cdef CPP_Gate* target
         cdef MacroCore* m
         cdef int i, k, loc
-        cdef unsigned int calc_time
+        cdef unsigned long long calc_time
 
         cdef CPP_Gate* gate_infolist = self.gate_infolist.data()            
         while end_point > 0:
@@ -1644,41 +1650,84 @@ cdef class Circuit:
                 edge_idx += 1
                 
         return jumps
+    cdef unsigned long long fastest_clock(self):
+        '''One cycle (HIGH + LOW) of the fastest running clock, 0 if none is running'''
+        cdef Gate gate
+        cdef unsigned long long cycle, fastest = 0
+        for gate in self.objlist[VARIABLE_ID]:
+            if gate is not None and gate.info.inputlimit == INFINITE and (gate.info.flags & FLAG_SCHEDULED):
+                cycle = max(1, gate.delay_book[LOW]) + max(1, gate.delay_book[HIGH])
+                if fastest == 0 or cycle < fastest:
+                    fastest = cycle
+        return fastest
+
+    cdef double run_slice(self, double seconds) noexcept nogil:
+        '''Run events for at most `seconds` of real time. A clock flip waits until it is due (pace_scale real seconds per
+        time unit); the gates reacting to it run at once. Returns how long to wait for the next flip, 0 if there is more to do now'''
+        
+        '''Engine events(timed simulation) are synced in this function.
+        1. DUE is half-cycle marks or the flip
+        2. If flip(eps/engine-pico-second) came slightly before the actual due time(s)
+            then we sleep for the remaining time to sync with real-time.
+        3. Engine is too late and no longer matches with time, so change two anchors which are references to each other.
+        '''
+        
+        cdef Task task
+        cdef CPP_Gate* info
+        cdef double now = now_seconds(), end = now_seconds() + seconds, due
+        cdef unsigned int count = 0
+        while not self.time_queue.empty():
+            task = self.time_queue.top()
+            info = &self.gate_infolist[task.gate_loc]
+            count += 1
+            if  (info.flags & FLAG_SCHEDULED) and info.inputlimit == INFINITE :
+                now = now_seconds()
+                if now > end:
+                    return 0
+                due = self.anchor_real_time + (task.time - self.anchor_engine_time) * self.pace_scale
+                if due > now + 0.001:
+                    return due - now
+                if now > due + 0.25:             # too far behind: go on from here instead of rushing to catch up
+                    self.anchor_engine_time, self.anchor_real_time = task.time, now
+            elif count % 64 == 0 and now_seconds() > end:
+                return 0
+            self.time_queue.pop()
+            self.complete_task(task)
+        return 0
+
     async def task_manager(self):
+        '''Run the waiting events without blocking the UI. DELAY is the real time of one cycle of the fastest clock, 0 means
+        as fast as possible'''
         cdef int size, i
         cdef Task task
-        cdef unsigned int limit_time
+        cdef unsigned long long cycle
+        cdef double wait, scale
+        self.pace_scale = -1
         while not self.time_queue.empty():
-            with nogil:
+            cycle = self.fastest_clock()
+            if cycle == 0:
+                # no clock, only gates that keep switching: one round of events per step, ten steps per DELAY
                 size = self.time_queue.size()
                 for i in range(size):
-                    # Drain all oscillator tasks sitting at the head of the queue
-                    # (mirrors engine's inner while-inputlimit==INFINITE loop)
-                    while (not self.time_queue.empty() and self.gate_infolist[self.time_queue.top().gate_loc].inputlimit == INFINITE):
-                        with gil: await asyncio.sleep(DELAY)
-                        task = self.time_queue.top()
-                        self.time_queue.pop()
-                        self.Global_Clock = task.time
-                        self.complete_task(task)
-                        # Drain combinational descendants that settle within this
-                        # half-period (time < next oscillator tick)
-                        if not self.time_limit.empty():
-                            limit_time = self.time_limit.top()
-                            while (not self.time_queue.empty() and self.time_queue.top().time <= limit_time):
-                                task = self.time_queue.top()
-                                self.time_queue.pop()
-                                self.complete_task(task)
-                            self.time_limit.pop()
-                    # Fire one non-oscillator task for this slot
-                    if not self.time_queue.empty():
-                        task = self.time_queue.top()
-                        self.time_queue.pop()
-                        self.complete_task(task)
-                    else:
+                    if self.time_queue.empty():
                         break
-            await asyncio.sleep(DELAY)
+                    task = self.time_queue.top()
+                    self.time_queue.pop()
+                    self.complete_task(task)
+                await asyncio.sleep(DELAY / 10) # DELAY * 10 batches/second, 0.1s per batch, 0.01s per step
+                continue
+            scale = DELAY / cycle
+            if scale != self.pace_scale:   # just started, or the frequency or a clock's delay was changed
+                self.pace_scale = scale
+                self.anchor_engine_time = self.Global_Clock
+                self.anchor_real_time = now_seconds()
+            wait = self.run_slice(0.004)
+            await asyncio.sleep(min(max(wait, 0.001), 0.05))
+        # nothing left to do: the runner ends here and time goes back to 0 (not while recording: the trace needs increasing times)
+        if not self.recording:
+            self.Global_Clock = 0
 
-    cpdef unsigned long long drain_timed_queue(self, unsigned long long max_tasks = 0, unsigned int max_time = 0):
+    cpdef unsigned long long drain_timed_queue(self, unsigned long long max_tasks = 0, unsigned long long max_time = 0):
         '''Synchronously process all pending tasks in the priority queue with gate delays, without async or GIL bottlenecks.'''
         cdef Task task
         cdef unsigned long long count = 0
@@ -1690,18 +1739,14 @@ cdef class Circuit:
                 self.time_queue.pop()
                 self.complete_task(task)
                 count += 1
-                # time_limit is only consumed by task_manager; drop entries that are already
-                # in the past so synchronous draining of clock variables keeps it bounded
-                while not self.time_limit.empty() and self.time_limit.top() <= self.Global_Clock:
-                    self.time_limit.pop()
                 if max_tasks > 0 and count >= max_tasks:
                     break
         return count
 
-    cpdef void toggle_timed(self, int target, int value, unsigned int delay = 0):
+    cpdef void toggle_timed(self, int target, int value, unsigned long long delay = 0):
         '''Toggle a variable and schedule its event into the priority queue at Global_Clock + delay.'''
         cdef CPP_Gate* info = &self.gate_infolist[target]
-        cdef unsigned int event_time
+        cdef unsigned long long event_time
         if info.flags & FLAG_SCHEDULED:
             return
         if value != info.output:
@@ -1711,12 +1756,12 @@ cdef class Circuit:
             self.gate_clocks[target] = event_time
             self.time_queue.push(Task(target, event_time))
 
-    cpdef unsigned long long step_timed(self, int target, int value, unsigned int delay = 0):
+    cpdef unsigned long long step_timed(self, int target, int value, unsigned long long delay = 0):
         '''Convenience function: toggle_timed and immediately drain the priority queue until empty.'''
         self.toggle_timed(target, value, delay)
         return self.drain_timed_queue()
 
-    cpdef unsigned long long batch_toggle_timed(self, list batch, unsigned int delay = 0):
+    cpdef unsigned long long batch_toggle_timed(self, list batch, unsigned long long delay = 0):
         '''Schedule a batch of (target, value) toggles and drain the priority queue until empty.'''
         cdef tuple pair
         for pair in batch:
@@ -1731,7 +1776,7 @@ cdef class Circuit:
         '''Return True if the priority queue is empty.'''
         return self.time_queue.empty()
 
-    cpdef unsigned long long run_clock_timed(self, int clk_target, unsigned int cycles, unsigned int half_period = 0):
+    cpdef unsigned long long run_clock_timed(self, int clk_target, unsigned int cycles, unsigned long long half_period = 0):
         '''Toggle a clock for N complete cycles (0 -> 1 -> 0) synchronously in pure C++.'''
         cdef unsigned int i
         cdef unsigned long long total_tasks = 0

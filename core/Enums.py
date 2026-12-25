@@ -74,3 +74,8 @@ class Prop(IntEnum):
     DELAY_HIGH    = 7   # book[HIGH=1]    — duration the signal stays HIGH
     DELAY_LOW     = 8   # book[LOW=0]     — duration the signal stays LOW
     IS_CLOCK      = 9   # inputlimit == 0 sentinel → auto-toggle clock mode
+
+
+# Clock HIGH and LOW times in picoseconds
+MIN_PULSE     = 50      # 50 HIGH + 50 LOW = 100 ps per cycle = 10 GHz, the fastest clock allowed
+DEFAULT_PULSE = 5000    # 100 MHz: slow enough for medium circuits to settle between edges

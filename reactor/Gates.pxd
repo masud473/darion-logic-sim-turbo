@@ -37,6 +37,7 @@ cdef class Gate
 cdef class Variable
 
 cdef extern from "Profile.h" nogil:
+    double now_seconds()
     cdef cppclass Profile:
         CPP_Gate* target
         uint8_t logic
@@ -46,9 +47,9 @@ cdef extern from "Profile.h" nogil:
         Profile(CPP_Gate* target, int pin_index, int output)
     cdef cppclass Task:
         int gate_loc
-        unsigned int time
+        unsigned long long time
         Task() nogil
-        Task(int gate_loc, unsigned int time) nogil
+        Task(int gate_loc, unsigned long long time) nogil
         bint operator>(const Task& other) nogil
     cdef cppclass HitList:
         Profile* data

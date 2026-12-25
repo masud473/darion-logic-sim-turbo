@@ -4,7 +4,7 @@ from typing import cast
 from core.QtCore import *
 from PySide6.QtGui import QFontMetrics
 from core.LogicCore import *
-from core.Enums import CompEdge, EditorState, Prop
+from core.Enums import CompEdge, EditorState, Prop, MIN_PULSE, DEFAULT_PULSE
 from editor import theme
 from editor.styles import Font
 import core.grid as GRID
@@ -53,9 +53,10 @@ class InputComp(CompItem):
         self.state          = int(kwargs.get("state",         Const.LOW))
         self.prevState      = -1
         self.is_clock       = bool(kwargs.get("is_clock",     False))
-        self.delay_primary  = int(kwargs.get("delay_primary", 0))
-        self.delay_high     = int(kwargs.get("delay_high",    0))
-        self.delay_low      = int(kwargs.get("delay_low",     0))
+        self.delay_primary  = max(1, int(kwargs.get("delay_primary", 1)))
+        # 0 is what older projects saved when the delay was never set
+        self.delay_high     = max(MIN_PULSE, int(kwargs.get("delay_high", 0)) or DEFAULT_PULSE)
+        self.delay_low      = max(MIN_PULSE, int(kwargs.get("delay_low",  0)) or DEFAULT_PULSE)
 
         # Pins
         if self._setupDefaultPins:
@@ -111,15 +112,15 @@ class InputComp(CompItem):
                 self.updateShape()          # re-size circle to fit new label
                 self.propertyChanged(); return True
             case Prop.DELAY_PRIMARY:
-                self.delay_primary = max(0, int(value))
+                self.delay_primary = max(1, int(value))
                 self._unit.set_pulse(self.delay_primary, Const.PRIMARY)
                 self.propertyChanged(); return True
             case Prop.DELAY_HIGH:
-                self.delay_high = max(0, int(value))
+                self.delay_high = max(MIN_PULSE, int(value))
                 self._unit.set_pulse(self.delay_high, Const.HIGH)
                 self.propertyChanged(); return True
             case Prop.DELAY_LOW:
-                self.delay_low = max(0, int(value))
+                self.delay_low = max(MIN_PULSE, int(value))
                 self._unit.set_pulse(self.delay_low, Const.LOW)
                 self.propertyChanged(); return True
             case Prop.IS_CLOCK:
@@ -128,6 +129,7 @@ class InputComp(CompItem):
                     self._unit.clock()
                 else:
                     self._unit.inputlimit = 1
+                    self._unit.scheduled = False   # no longer running, so clicks work again
                 self.update()               # circle ↔ square shape switch
                 self.propertyChanged(); return True
         return super().setProperty(prop, value)

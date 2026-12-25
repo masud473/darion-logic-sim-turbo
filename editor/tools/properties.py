@@ -2,11 +2,20 @@ from __future__ import annotations
 from functools import partial
 from typing import cast
 from core.QtCore import *
-from core.Enums import Prop, Facing
+from core.Enums import Prop, Facing, MIN_PULSE
 
 import editor.theme as theme
 from editor.circuit.catalog import CompItem, GateComp
 from editor.circuit.commands import PropertyChangeCommand
+
+
+def format_frequency(cycle_ps: int) -> str:
+    """The frequency of a clock whose full cycle takes `cycle_ps` picoseconds"""
+    hz = 1e12 / cycle_ps
+    for unit, name in ((1e9, "GHz"), (1e6, "MHz"), (1e3, "kHz")):
+        if hz >= unit:
+            return f"{hz / unit:.4g} {name}"
+    return f"{hz:.4g} Hz"
 
 
 class PropertiesPanel(QWidget):
@@ -122,32 +131,29 @@ class PropertiesPanel(QWidget):
         clock_form.setSpacing(8)
         clock_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
 
-        # Primary Delay
-        self.labels[Prop.DELAY_PRIMARY] = QLabel("Start Delay:")
-        primarySpin = QSpinBox()
-        primarySpin.setRange(0, 65000)
-        primarySpin.setToolTip("Pre-simulation settle delay")
-        primarySpin.valueChanged.connect(partial(self.changeProperty, Prop.DELAY_PRIMARY))
-        self.widgets[Prop.DELAY_PRIMARY] = primarySpin
-        clock_form.addRow(self.labels[Prop.DELAY_PRIMARY], primarySpin)
+        # Delays: shown in nanoseconds, stored in picoseconds
+        pulse_tip = f", at least {MIN_PULSE / 1000} ns"
+        for prop, name, minimum, tip in (
+            (Prop.DELAY_PRIMARY, "Start Delay:", 1,         "Time before the clock's first flip"),
+            (Prop.DELAY_HIGH,    "HIGH Delay:",  MIN_PULSE, "How long the signal stays HIGH" + pulse_tip),
+            (Prop.DELAY_LOW,     "LOW Delay:",   MIN_PULSE, "How long the signal stays LOW" + pulse_tip),
+        ):
+            spin = QDoubleSpinBox()
+            spin.setDecimals(3)
+            spin.setSuffix(" ns")
+            spin.setRange(minimum / 1000, 2_147_483.647)
+            spin.setMinimumWidth(90)    # the long range would widen the box and squeeze the labels
+            spin.setToolTip(tip)
+            spin.valueChanged.connect(lambda ns, prop=prop: self.changeProperty(prop, round(ns * 1000)))
+            self.labels[prop]  = QLabel(name)
+            self.widgets[prop] = spin
+            clock_form.addRow(self.labels[prop], spin)
 
-        # HIGH Delay
-        self.labels[Prop.DELAY_HIGH] = QLabel("HIGH Delay:")
-        highSpin = QSpinBox()
-        highSpin.setRange(0, 65000)
-        highSpin.setToolTip("Duration the signal stays HIGH")
-        highSpin.valueChanged.connect(partial(self.changeProperty, Prop.DELAY_HIGH))
-        self.widgets[Prop.DELAY_HIGH] = highSpin
-        clock_form.addRow(self.labels[Prop.DELAY_HIGH], highSpin)
-
-        # LOW Delay
-        self.labels[Prop.DELAY_LOW] = QLabel("LOW Delay:")
-        lowSpin = QSpinBox()
-        lowSpin.setRange(0, 65000)
-        lowSpin.setToolTip("Duration the signal stays LOW")
-        lowSpin.valueChanged.connect(partial(self.changeProperty, Prop.DELAY_LOW))
-        self.widgets[Prop.DELAY_LOW] = lowSpin
-        clock_form.addRow(self.labels[Prop.DELAY_LOW], lowSpin)
+        # The clock's own speed, worked out from HIGH and LOW (not the watch speed in the toolbar)
+        self._clock_speed_label = QLabel("Clock speed:")
+        self._clock_speed = QLabel("")
+        self._clock_speed.setToolTip("1 / (HIGH + LOW): how fast this clock would run in real hardware")
+        clock_form.addRow(self._clock_speed_label, self._clock_speed)
 
         outer.addLayout(clock_form)
 
@@ -186,14 +192,15 @@ class PropertiesPanel(QWidget):
                 color: {colors.text.name()};
                 font-size: 11px;
             }}
-            QSpinBox {{
+            QSpinBox, QDoubleSpinBox {{
                 background: {colors.primary_bg.name()};
                 color: {colors.text.name()};
                 border: 1px solid #555;
                 border-radius: 4px;
                 padding: 2px 4px;
             }}
-            QSpinBox::up-button, QSpinBox::down-button {{
+            QSpinBox::up-button, QSpinBox::down-button,
+            QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
                 width: 16px;
             }}
             QCheckBox {{
@@ -289,6 +296,12 @@ class PropertiesPanel(QWidget):
         self._clock_divider.setVisible(any_timing)
         self._clock_section_label.setVisible(any_timing)
 
+        is_clock = compProps.get(Prop.IS_CLOCK, False)
+        self._clock_speed_label.setVisible(is_clock)
+        self._clock_speed.setVisible(is_clock)
+        if is_clock:
+            self._clock_speed.setText(format_frequency(compProps[Prop.DELAY_HIGH] + compProps[Prop.DELAY_LOW]))
+
         for prop in self.widgets.keys():
             isVisible = (prop in compProps)
             self.widgets[prop].setVisible(isVisible)
@@ -322,8 +335,8 @@ class PropertiesPanel(QWidget):
 
                 case Prop.DELAY_PRIMARY | Prop.DELAY_HIGH | Prop.DELAY_LOW:
                     cprop = cast(int, compProps[prop])
-                    widget = cast(QSpinBox, self.widgets[prop])
-                    widget.setValue(cprop)
+                    widget = cast(QDoubleSpinBox, self.widgets[prop])
+                    widget.setValue(cprop / 1000)
 
                 case Prop.IS_CLOCK:
                     cprop = cast(bool, compProps[prop])

@@ -31,17 +31,19 @@ cdef class Circuit:
     cdef public object runner      # asyncio.Task or None (FLIPFLOP async runner)
     cdef public int wave_multiplier
     cdef public int wave_offset
-    cdef public unsigned int Global_Clock
+    cdef public unsigned long long Global_Clock
     cdef unsigned int[13] Global_delay
     cdef unsigned int[13] FanIn_delay
     cdef unsigned int[13] FanOut_delay
     cdef priority_queue[Task, vector[Task], greater[Task]] time_queue
-    cdef priority_queue[unsigned int, vector[unsigned int], greater[unsigned int]] time_limit
+    # real-time pace of the clocks, see run_slice(): real seconds per picosecond, and the anchor, one moment written in both times
+    cdef double pace_scale, anchor_real_time
+    cdef unsigned long long anchor_engine_time
     cdef deque[int] visual_queue   # C++ deque of dirty gate locations for UI consumer
     cdef vector[vector[CPP_Gate*]] queue
     cdef vector[CPP_Gate] gate_infolist
     cdef Profile* edge_block   # every gate's edges in gate order, written by optimize() (packed hitlists)
-    cdef vector[unsigned int] gate_clocks
+    cdef vector[unsigned long long] gate_clocks
     cpdef object getcomponent(self, int choice)
     cpdef object getobj(self, tuple code)
     cpdef list get_components(self)
@@ -91,6 +93,9 @@ cdef class Circuit:
     cpdef void copy(self, list components)
     cpdef list paste(self)
     cpdef void transfer_info(self, Gate gate, int id)
+    cdef void stop_runner(self)
+    cdef unsigned long long fastest_clock(self)
+    cdef double run_slice(self, double seconds) noexcept nogil
     cdef void complete_task(self, Task task) noexcept nogil
     cdef void sync_queue_size(self) noexcept nogil
     cdef void propagate(self, Py_ssize_t end_point) noexcept nogil
@@ -102,10 +107,10 @@ cdef class Circuit:
     cpdef int pop_visual_queue(self)
     cpdef int visual_queue_size(self)
     cpdef void activate(self)
-    cpdef unsigned long long drain_timed_queue(self, unsigned long long max_tasks=*, unsigned int max_time=*)
-    cpdef void toggle_timed(self, int target, int value, unsigned int delay=*)
-    cpdef unsigned long long step_timed(self, int target, int value, unsigned int delay=*)
-    cpdef unsigned long long batch_toggle_timed(self, list batch, unsigned int delay=*)
+    cpdef unsigned long long drain_timed_queue(self, unsigned long long max_tasks=*, unsigned long long max_time=*)
+    cpdef void toggle_timed(self, int target, int value, unsigned long long delay=*)
+    cpdef unsigned long long step_timed(self, int target, int value, unsigned long long delay=*)
+    cpdef unsigned long long batch_toggle_timed(self, list batch, unsigned long long delay=*)
     cpdef int timed_queue_size(self)
     cpdef bint timed_queue_empty(self)
-    cpdef unsigned long long run_clock_timed(self, int clk_target, unsigned int cycles, unsigned int half_period=*)
+    cpdef unsigned long long run_clock_timed(self, int clk_target, unsigned int cycles, unsigned long long half_period=*)

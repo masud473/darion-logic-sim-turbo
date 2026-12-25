@@ -1730,16 +1730,129 @@ def c4():
     return f"2000 cycles: rising edges at {start}+{high + low}k, falling at {start + high}+{high + low}k (high {high}, low {low}); BUF lags by {d}"
 
 
-@case("C5", "A clock with both phases 0 never advances simulated time (synchronous drain does not terminate without max_time)", kind="limit")
+@case("C5", "A clock with delays of 0 runs as if they were 1, so simulated time always moves forward")
 def c5():
-    b, clk, buf = with_clock(0, 0, 3)
-    b.c.drain_timed_queue(1000, 0)       # the start delay legitimately moves time once
-    t1 = b.c.Global_Clock
-    b.c.drain_timed_queue(100000, 0)
-    adv = b.c.Global_Clock - t1
-    check(adv == 0, f"simulated time advanced by {adv} ticks; expected it to stay at tick {t1}")
-    return (f"after 100000 more tasks the clock is still at tick {t1}: the clock just flips (in the UI each flip gets a "
-            f"frame via task_manager's sleep, so it is benign there)")
+    b, clk, buf = with_clock(0, 0, 0)
+    t0 = b.c.Global_Clock
+    ev = b.eng.run(until=t0 + 1000)
+    edges = [(t - t0, v) for t, l, v in ev if l == clk.location]
+    check(edges == [(k, k & 1) for k in range(1, 1001)], f"expected one edge per tick from tick 1, got {edges[:6]}...")
+    return "1000 ticks: one edge per tick"
+
+
+@case("C6", "Switching ticking off ends the async runner and sets simulated time to 0; the circuit works normally afterwards")
+def c6():
+    import asyncio
+    old_delay = Const.get_DELAY()
+    Const.set_DELAY(0.0)
+
+    async def go():
+        b = new_bench()
+        clk, a = b.var(), b.var()
+        buf = b.gate(BUF, clk)
+        inv = b.gate(NOT, a)
+        b.start()
+        check(b.c.Global_Clock == 0, "time must be 0 after simulate()")
+        for val, phase in ((500, 1), (500, 0), (500, 2)):
+            clk.set_pulse(val, phase)
+        clk.clock()
+        for _ in range(3):
+            b.c.enable_all_clocks(True)
+            for _ in range(200):
+                await asyncio.sleep(0)
+            check(b.c.Global_Clock > 0, "the clock must have run")
+            runner = b.c.runner
+            b.c.enable_all_clocks(False)
+            await asyncio.wait_for(runner, 5)
+            check(b.c.timed_queue_empty() and b.c.Global_Clock == 0, f"stopped at time {b.c.Global_Clock}, expected 0")
+            check(buf.output == clk.output, "buffer must have settled to the clock's value")
+        # events after the return to 0 must not be dropped as old ones
+        for v in (1, 0, 1):
+            b.c.step_timed(a.location, v)
+            check(inv.output == 1 - v, "a gate ignored an event after time went back to 0")
+        # off and on again before the old edge fires: still one edge per half-period
+        b.eng.settle()
+        b.c.enable_all_clocks(True)
+        b.c.enable_all_clocks(False)
+        b.c.enable_all_clocks(True)
+        b.c.runner.cancel()
+        t0 = b.c.Global_Clock
+        ev = b.eng.run(until=t0 + 10_000)
+        ts = [t - t0 for t, l, v in ev if l == clk.location]
+        check(ts == list(range(500, 10_001, 500)), f"off/on gave wrong edges: {ts[:6]}")
+        b.c.reset()
+        check(b.c.Global_Clock == 0 and b.c.timed_queue_empty(), "reset() must clear time and events")
+        b.c.simulate(Const.PRIORITY)
+        b.c.toggle_timed(a.location, 0, 50)
+        b.c.clearcircuit()
+        check(b.c.Global_Clock == 0 and b.c.timed_queue_empty(), "clearcircuit() must clear time and events")
+
+    try:
+        asyncio.run(go())
+    finally:
+        Const.set_DELAY(old_delay)
+    return "3 start/stop rounds end at time 0; no lost or doubled edges; reset() and clearcircuit() also give 0"
+
+
+@case("C7", "writetojson/readfromjson keep the clock setting and the delays; plain inputs and older files stay plain")
+def c7():
+    import json
+    c = Circuit.Circuit()
+    clk, slow, plain = (c.getcomponent(VAR) for _ in range(3))
+    for phase, val in ((0, 700), (1, 300), (2, 40)):
+        clk.set_pulse(val, phase)
+    clk.clock()
+    slow.set_pulse(9, 1)
+    c.connect(c.getcomponent(BUF), clk, 0)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "clock.json")
+        c.writetojson(path)
+        rows = json.load(open(path))
+        check(all(len(r) == 5 for r in rows if r[2] not in (clk.location, slow.location)), "other rows must keep their format")
+        d = Circuit.Circuit()
+        d.readfromjson(path)
+        got = [(v.inputlimit == Const.INFINITE, v.delay_book) for v in d.get_variables()]
+        check(got == [(True, [700, 300, 40]), (False, [0, 9, 0]), (False, [0, 0, 0])], f"loaded {got}")
+        json.dump([r[:5] for r in rows], open(path, "w"))     # as written before 2026-12-24
+        e = Circuit.Circuit()
+        e.readfromjson(path)
+        check(all(v.inputlimit != Const.INFINITE for v in e.get_variables()), "an older file must load as plain inputs")
+    return "clock flag and LOW/HIGH/start delays survive; rows without delays unchanged"
+
+
+@case("C8", "Real-time pace: DELAY is one cycle of the faster of two clocks, and changes apply while running")
+def c8():
+    import asyncio
+    old_delay = Const.get_DELAY()
+    rates = []
+
+    async def go():
+        b = new_bench()
+        for val in (5000, 15000):
+            clk = b.var()
+            b.gate(BUF, clk)
+            for phase in range(3):
+                clk.set_pulse(val, phase)
+            clk.clock()
+        b.start()
+        Const.set_DELAY(1 / 100)
+        b.c.enable_all_clocks(True)
+        for hz in (100, 400):
+            Const.set_DELAY(1 / hz)
+            await asyncio.sleep(0.1)
+            t0, w0 = b.c.Global_Clock, time.perf_counter()
+            await asyncio.sleep(0.5)
+            rates.append((hz, (b.c.Global_Clock - t0) / 10_000 / (time.perf_counter() - w0)))
+        b.c.enable_all_clocks(False)
+        await asyncio.wait_for(b.c.runner, 5)
+
+    try:
+        asyncio.run(go())
+    finally:
+        Const.set_DELAY(old_delay)
+    for hz, got in rates:
+        check(abs(got / hz - 1) < 0.15, f"asked for {hz} cycles/s, got {got:.1f}")
+    return ", ".join(f"asked {hz}, got {got:.0f} cycles/s" for hz, got in rates)
 
 
 # =============================================================================
@@ -2778,7 +2891,7 @@ def g4():
     return f"4 circuits x 3 layouts (none/dfs/bfs): each engine run equals its reference; final values identical across layouts"
 
 
-@case("G5", "Async task_manager reaches the same final state and clock as synchronous draining")
+@case("G5", "Async task_manager reaches the same final state and clock as synchronous draining, then sets time to 0 unless recording")
 def g5():
     import asyncio
     def build():
@@ -2799,12 +2912,22 @@ def g5():
     try:
         async def go():
             await asyncio.wait_for(b2.c.task_manager(), 20)
+        b2.c.recording = True      # time keeps its value while recording, so the two clocks can be compared
         asyncio.run(go())
+        end = b2.c.Global_Clock
+        b2.c.recording = False
+        tracer.clear()
+        b3, v3, l3 = build()
+        b3.c.toggle_timed(v3.location, 1, 10)
+        async def go3():
+            await asyncio.wait_for(b3.c.task_manager(), 20)
+        asyncio.run(go3())
     finally:
         Const.set_DELAY(old)
     check(b2.c.timed_queue_empty(), "async runner must drain the queue")
-    check(b1.c.Global_Clock == b2.c.Global_Clock, f"clock {b1.c.Global_Clock} vs {b2.c.Global_Clock}")
-    check([int(g.output) for g in b1.c.gate_verse] == [int(g.output) for g in b2.c.gate_verse], "final outputs differ")
+    check(b1.c.Global_Clock == end, f"clock {b1.c.Global_Clock} vs {end}")
+    check(b3.c.Global_Clock == 0, f"time {b3.c.Global_Clock} after the runner stopped, expected 0")
+    check([int(g.output) for g in b1.c.gate_verse] == [int(g.output) for g in b2.c.gate_verse] == [int(g.output) for g in b3.c.gate_verse], "final outputs differ")
     return f"both finish at t={b1.c.Global_Clock} with identical outputs"
 
 
@@ -2883,35 +3006,53 @@ def h3():
             f"Icarus symmetric release: {osc} output edges in 2000 ticks (no metastability model, order picks the winner)")
 
 
-@case("H4", "32-bit simulated time wraps: commit times go backwards across 2^32 ticks", kind="limit")
+@case("H4", "64-bit simulated time: the same trace before, across and far beyond 2^32 ticks, and two clocks keep running")
 def h4():
-    b = new_bench()
-    v = b.var()
-    prev = v
-    chain = []
-    for _ in range(6):
-        prev = b.gate(BUF, prev)
-        chain.append(prev)
-    b.start()
-    b.c.Global_Clock = 2 ** 32 - 12
-    tr = b.eng.drive([(5, v.location, 1)])
-    ts = [t for t, _, _ in tr]
-    check(any(b_ < a for a, b_ in zip(ts, ts[1:])), f"expected a backwards time step across the wrap, got {ts}")
-    # two events straddling the wrap are ordered wrongly
+    traces = []
+    for start in (0, 2 ** 32 - 12, 2 ** 40, 2 ** 62):
+        b = new_bench()
+        v = b.var()
+        prev = v
+        for _ in range(6):
+            prev = b.gate(BUF, prev)
+        b.start()
+        b.c.Global_Clock = start
+        traces.append([(t - start, l, x) for t, l, x in b.eng.drive([(5, v.location, 1)])])
+    check(len(traces[0]) == 7 and all(t == traces[0] for t in traces), f"traces differ: {traces}")
     b2 = new_bench()
     x, y = b2.var(), b2.var()
     b2.gate(BUF, x); b2.gate(BUF, y)
     b2.start()
     b2.c.Global_Clock = 2 ** 32 - 3
-    b2.c.toggle_timed(x.location, 1, delay=5)      # wraps to tick 2
-    b2.c.toggle_timed(y.location, 1, delay=1)      # tick 2^32 - 2
-    ev = b2.eng.run()
-    first = [l for t, l, v_ in ev if l in (x.location, y.location)][0]
-    check(first == x.location, "the event scheduled LATER ran first (wrapped timestamp sorts as earliest)")
-    return "after 4294967295 the clock reads 2; an event due at +5 overtakes one due at +1 (4.29e9 ticks is far beyond interactive use)"
+    b2.c.toggle_timed(x.location, 1, delay=5)
+    b2.c.toggle_timed(y.location, 1, delay=1)
+    first = [l for t, l, v_ in b2.eng.run() if l in (x.location, y.location)][0]
+    check(first == y.location, "the event due first must run first across 2^32")
+
+    import asyncio
+    flips = {}
+
+    async def go():
+        b3 = new_bench()
+        clocks = {b3.var(): 1_000_000_000, b3.var(): 700_000_000}
+        for clk, val in clocks.items():
+            b3.gate(BUF, clk)
+            for phase in range(3):
+                clk.set_pulse(val, phase)
+            clk.clock()
+        b3.start()
+        b3.c.enable_all_clocks(True)
+        b3.c.runner.cancel()
+        ev = b3.eng.run(until=21_000_000_000)
+        for clk, val in clocks.items():
+            flips[val] = [t for t, l, _ in ev if l == clk.location]
+    asyncio.run(go())
+    for val, got in flips.items():
+        check(got == list(range(val, 21_000_000_001, val)), f"clock with delay {val}: {got[:8]}")
+    return "identical traces from t = 0, 2^32 - 12, 2^40 and 2^62; clocks of 1 ms and 0.7 ms run past 21 ms"
 
 
-@case("H5", "Clock variables drained synchronously keep time_limit bounded (no memory growth over 6e6 toggles)")
+@case("H5", "Clock variables drained synchronously use no extra memory (no growth over 6e6 toggles)")
 def h5():
     if not os.path.exists("/proc/self/statm"):
         raise Skip("needs /proc")
@@ -2932,7 +3073,7 @@ def h5():
     bc.c.drain_timed_queue(0, bc.c.Global_Clock + 60_000_000)    # 6,000,000 clock toggles
     growth = rss() - r1
     check(growth < control + 8, f"memory grew {growth:.0f} MB over 6e6 clock toggles (control: {control:.1f} MB)")
-    return f"grew {growth:.1f} MB over 6e6 clock toggles (control {control:.1f} MB); expired time_limit entries are popped in drain_timed_queue"
+    return f"grew {growth:.1f} MB over 6e6 clock toggles (control {control:.1f} MB)"
 
 
 @case("H6", "No pin-arc, rise/fall or input-slew dependence: delay is purely structural (linear load model)", kind="limit")
