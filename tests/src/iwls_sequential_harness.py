@@ -115,13 +115,14 @@ def verilator_gsclib(src: str, dst: str) -> str:
 
 # Same-netlist comparison: the cells Darion builds differently from the library, written as the gates
 # Darion simulates. Flops are the network of tests/src/DFFSR.json (NOT CLK, NOT D, 8-NAND master-slave,
-# active-low SN/RN, missing SN/RN tied to 1); SDFFSRX1 adds the converter's NOT + 2 AND + OR scan mux;
+# active-low SN/RN, missing SN/RN tied to 1;
+# RN and SN also block the gates between the two latches, or Q would pulse at a clock edge during reset); SDFFSRX1 adds the converter's NOT + 2 AND + OR scan mux;
 # TLATX1 is the same flop (as scripts/iwls_parser.py maps it); MX2X1 is the converter's NOT + 2 AND + OR.
 _GLS_FLOP = """   wire nck, nd, m1, m2, m3, m4, s1, s2;
    not (nck, {ck}); not (nd, {d});
    nand (m1, {d}, nck, {sn}); nand (m2, nd, nck, {rn});
    nand (m3, m1, m4, {sn}); nand (m4, m2, m3, {rn});
-   nand (s1, m3, {ck}); nand (s2, m4, {ck});
+   nand (s1, m3, {ck}, {rn}); nand (s2, m4, {ck}, {sn});
    nand (Q, s1, QN, {sn}); nand (QN, s2, Q, {rn});
 """
 _GLS_CELLS = {

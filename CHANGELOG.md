@@ -3,6 +3,23 @@
 What changed, newest first. Each entry also says what was left out on purpose and what is still open.
 Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
 
+## 2026-12-25: Gate-level flop with set and reset
+
+### Fixed
+- **Q pulsed during reset.** With reset held and D = 1, each rising clock edge put a 151 ps pulse on Q of `DFFSR_gate`, and the same happened with set held and D = 0. RN and SN now also block the two gates between the latches. Still 10 gates. Over 3,000 random steps: 360 false pulses before, none after, the same in Icarus. Clock to Q is 4 ps slower.
+- **That also fixes wrong final values.** A flop clocked by the Q of a flop held in reset took the pulse as a clock and flipped, in `propagate` and timed mode in all 200 gate orders tried and in `sweep` in 191. Now 0 in all three.
+- Changed in `tests/src/DFFSR_gate.json`, `demos/ICs/DFFSR_gate.json` and the gate-level library given to Icarus and Verilator (`iwls_sequential_harness.py`).
+- The 43 IWLS netlists were converted again (51,343 flops, each changed by those two wires only). They are not in git; the old ones are in `scratch/2026-12-25-iwls-json-old-flop/`.
+
+### Tests
+- New: C9 in `test_timing.py` (Q and QN stay still while reset or set is held).
+- State of every flop against Icarus with the new netlists, `propagate` and `sweep`: 42 of 43 circuits without a mismatch (300 cycles, the seven largest 30).
+
+### Not done
+- `mem_ctrl` with `--gls-flops` still differs from Icarus in 9 timer flops, as before the fix. Cause unknown.
+- Benchmark tables of IWLS circuits were measured with the old flop.
+- Projects that already contain this flop keep the old one until it is loaded again.
+
 ## 2026-12-25: Test scripts merged
 
 About 2,300 lines fewer in `tests/`, same results: identical verifier reports on c880, s5378 and b14, identical evaluation counts on s27, s5378, b14 and spi.

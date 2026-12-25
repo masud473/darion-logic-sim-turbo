@@ -20,8 +20,8 @@ One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` secti
 
 * [ ] In COMPILE mode, let edits use the sweep instead of `propagate` (hyp: 0.28 s per edit), and run `optimize()` again after a batch of edits.
 
-* [ ] **DFFSR_gate: Q pulses during reset** when the clock rises with D = 1. Add RN and SN to the output-stage gates (3-input NANDs), then re-run the state checks; it changes the netlist of every circuit with this flop.
-* [ ] **`truthTable()` must not change the circuit:** save and restore all state, and refuse or warn when the circuit has loops. Evaluating 64 rows at once would also make it much faster.
+* [ ] **mem_ctrl with `--gls-flops`:** 9 `u5_timer` flops differ from Icarus (3,000 mismatches in 500 cycles with `--all-clocks`); with the library flops 0. Same with the flop from before 2026-12-25 and with the netlists converted again. Cause unknown.
+* [ ] **`truthTable()` must not change the circuit** (later): run it on a copy of the circuit, made through the JSON format (author's idea, 2026-12-25). Warn when the circuit has loops.
 
 ## 2. Speed
 * [ ] **Prefetch in `propagate`:** 1.19x on 8 real circuits in a scratch build. Decide whether to merge it.
@@ -33,7 +33,7 @@ One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` secti
 * [ ] **Main figure** - cumulative ablation: add one optimization at a time and measure each step, in the full engine. Include packed hitlists and macro dispatch, and record both in `Benchmark/9700X.md`.
 * [ ] tv80 workload: its Verilator testbench disagrees with Icarus. Retest with the nonblocking library.
 
-* [ ] Rerun the stored sequential benchmark tables with the fixed reset (numbers from before 2026-12-19 used a random reset).
+* [ ] Rerun the stored sequential benchmark tables with the fixed reset (numbers from before 2026-12-19 used a random reset) and the new `DFFSR_gate` flop (IWLS netlists changed 2026-12-25).
 
 ## 4. Test tooling and docs
 * [ ] `--rtl` / `--gls` flags on the remaining test scripts, in place of `DARION_GLS_FLOPS`.
@@ -86,6 +86,7 @@ Newest first in each group. Details: `CHANGELOG.md` (from 2026-12-24), `research
 * [x] Properties panel docked inside the window (2026-12-24)
 
 ### Engine fixes
+* [x] `DFFSR_gate`: Q no longer pulses during reset or set, and the 43 IWLS netlists were converted again with it (2026-12-25)
 * [x] Inputs and clocks are defined: input limit 0 or 1 is an input, 255 is a clock, and it ticks only while ticking is on. No separate class or flag (2026-12-25)
 * [x] Deleted gates come back together, each wire to its own pin. Several deletes are undone newest first, which `reveal()` now says (2026-12-25)
 * [x] `toggle_timed` and the functions built on it are marked as only for testing (2026-12-25)

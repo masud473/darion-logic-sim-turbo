@@ -6,7 +6,7 @@ Verification of the Reactor real-delay (PRIORITY) engine. Three suites share the
 
   --suite topologies   22 hand-built topologies (propagation, skew, hazards, latches, DFF pulse width, counters,
                        ISCAS-85 settling, ring oscillator). Prints the failure-mode report.
-  --suite extended     44 cases in tiers A-H (delay model exactness, inertial semantics, oscillators, combinational
+  --suite extended     48 cases in tiers A-H (delay model exactness, inertial semantics, oscillators, combinational
                        structures, sequential timing, ISCAS benchmarks, random-circuit properties, scope limits).
                        Oracles: timing_lib.RefSim, Icarus Verilog with the same #delays, structural path sums.
                        Case kinds: verify (must pass), defect (asserts correct behaviour of a known defect; B8),
@@ -1933,6 +1933,24 @@ def d1():
     check((T[64] - T[32]) % 32 == 0 and (T[32] - T[16]) == 16 * beta and (T[16] - T[8]) == 8 * beta
           and (T[8] - T[4]) == 4 * beta, f"latency not linear: {T}")
     return f"cin->cout latency {T} ticks; constant {beta} ticks/bit (AND2+OR2 stage); matches path sum"
+
+
+@case("C9", "DFFSR_gate: Q stays still while reset or set is held, whatever the clock and D do")
+def c9():
+    for held, level in (("rn", 0), ("sn", 1)):
+        b = new_bench()
+        pins = {n: b.var() for n in ("clk", "d", "rn", "sn")}
+        q, qn = build_flat_ic(b, os.path.join(ROOT, "tests", "src", "DFFSR_gate.json"), list(pins.values()))
+        eng = b.start()
+        eng.drive([(0, pins["rn"].location, int(held != "rn")), (0, pins["sn"].location, int(held != "sn"))], t0=eng.now())
+        check(b.c.gate_verse[q].output == level, f"{held} low: Q is not {level}")
+        wave = []
+        for k, (clk, d) in enumerate(((0, 1), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (1, 1))):
+            wave += [(3000 * (k + 1), pins["d"].location, d), (3000 * (k + 1) + 1000, pins["clk"].location, clk)]
+        ev = eng.drive(wave, t0=eng.now())
+        moved = commits_of(ev, q) + commits_of(ev, qn)
+        check(not moved, f"{held} low: Q or QN changed: {moved[:4]}")
+    return "no change on Q or QN over 3 rising clock edges each, with D at 0 and 1"
 
 
 @case("D2", "Kogge-Stone adder is functionally exact and its worst-case delay grows sub-linearly vs ripple-carry")
