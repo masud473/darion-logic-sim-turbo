@@ -577,7 +577,7 @@ Shift registers, counters and counters with an AND-gated clock, 2-8 bits, known 
 | Bare mux latch pair (faulty design) | 92-94% | 0-18% | 0-44% | 0-51% |
 
 * "Latch cut" = latch pairs first, clock readers first inside that block. The last column was run with 600 circuits per cell.
-* **Why this project's flops are safe here:** their clock inverter is in no loop, so the sort places it before every latch gate. A 7474 has its clock gates inside the loops, where the sort has no fixed order for them. They still fail in self-clearing counters (10.3, 10.4).
+* **Why this project's flops are safe here:** their clock inverter is in no loop, so the sort places it before every latch gate. A 7474 has its clock gates inside the loops, where the sort has no fixed order for them. They still fail in self-clearing counters (10.3, 10.4) and when a gated clock domain takes data from an ungated one (21.7), which these small circuits do not contain.
 * **74112 and pulsed latch** work by gate delay. A sweep has no delays, so no order can help.
 * **The bare mux latch** is a faulty circuit (static hazard), not an engine fault. Timed mode gives the right answer there.
 * **Clock last makes it worse** on 7474 shift registers (46% wrong). Clock first gives 0 there, but leaves about 9% on gated clocks.
@@ -612,7 +612,27 @@ Same gate-level flops, Icarus 13.0 and Verilator 5.054. Four fixed circuits per 
 
 ### 21.6 What to do with it
 * Correct answers on any flop design: use `propagate()` or timed mode.
-* Sweep is safe on flops of this project's kind, apart from self-clearing counters. No sort by itself makes it safe in general. Fixes that failed are in `Failed_Paths.md`, "Orders that should make the sweep always right".
+* Sweep with today's order is **not** safe on this project's flops either: it fails on gated clocks (21.7). The latch cut fixes those, but breaks other latch designs (21.2). None of the sorts we tried is safe for every design. Fixes that failed are in `Failed_Paths.md`, "Orders that should make the sweep always right".
 * **Limits of the study:** small circuits (2-8 bits), one engine, percentages depend on the random orders used, inputs changed one at a time.
 
-Files (local): `scratch/2026-12-27-latch-place/`, `-flop-styles/`, `-propagate-timed/`, `-repo-circuits/`.
+### 21.7 Realistic designs with this project's flops (2026-12-27)
+19 designs with random sizes, 27 to 2,695 gates: UART, SPI, FIFOs, multiplier, CRC, CPU, a small SoC, MAC, FIR, clock gating, dividers, counters. Flops as loose gates or as the ICs in `demos/ICs/`. Every register compared with a separate integer model after every clock edge.
+
+17 designs are sound: Icarus agrees with the model in every run, with zero delay and with one unit per gate. Wrong runs on those 17:
+
+| Method | Loose gates (7,057) | ICs (7,060) |
+|---|---:|---:|
+| `propagate()`, optimized or not | 0 | 0 |
+| Today's sweep, optimized | **518** | **35** |
+| Sweep, not optimized | 690 | 0 |
+| Timed mode | 765 | 0 |
+
+* **Sweep** fails in 4 designs: register file with gated clocks, the SoC (gated clocks), AND-gated clock, and a counter whose clear is held by a latch (the only one that also fails with ICs). In the gated ones, an ungated flop's new Q reaches a gated flop before the gated clock does (inferred from which registers fail, not traced).
+* **Latch cut: 0 wrong of 5,686** on the same 17 designs (scratch engine; today's sweep 235, clock stored last 277).
+* **Timed mode** fails only on the three gated designs, as loose gates. These are hold violations in the circuit: the gated clock arrives late. With 4 buffers in the data path it is 0 of 2,218. The buffers do not help the sweep (448).
+* **Two self-clearing clock designs are not sound:** the clear is decoded while the bits are still changing. Icarus is wrong on them as well (zero delay 117 of 193 and 147 of 194), and so is `propagate()` (about half and two thirds). Earlier self-clearing counters passed because they were built differently.
+* Speed against `propagate()`: sweep 0.72x (loose gates) and 0.74x (ICs), timed 0.30x, 19 small designs.
+* Control: a wrong gate put in on purpose was caught in 89% of runs. The rest was not examined (some changes do not alter any register).
+* Limits: at most 2,700 gates, inputs change only while the clock is low.
+
+Files (local): `scratch/2026-12-27-realistic/`, `scratch/2026-12-27-latch-place/`, `-flop-styles/`, `-propagate-timed/`, `-repo-circuits/`.

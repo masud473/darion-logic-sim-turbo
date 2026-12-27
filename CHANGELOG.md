@@ -8,7 +8,7 @@ Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history
 The engine did not change. An ordered sweep can give a wrong answer depending on the flip-flop design and the gate order. Measured on 17 flop designs, 57 clocked real circuits, Icarus and Verilator: `research/Sweep_Methods.md` section 21. Fixes that failed, and the two-phase `propagate` (0.80x): `research/Failed_Paths.md`. Who else saw it: `research/Related_Works.md` 0.8.
 
 ### Not done
-- Nothing was changed in the sweep. Self-clearing counters and 7474-type flops with a clear pin can still go wrong there; `propagate` and timed mode are right on them.
+- Nothing was changed in the sweep. Self-clearing counters, 7474-type flops with a clear pin, and gated clocks (also with the project's own flops, section 21.7) can still go wrong there; `propagate` is right on all sound circuits tested.
 - US 5,805,859 has not been read, and the BibTeX entries are missing.
 
 ## 2026-12-26: Each optimization measured on its own
