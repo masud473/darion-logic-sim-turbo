@@ -24,6 +24,8 @@ class CircuitView(QGraphicsView):
             QPainter.RenderHint.TextAntialiasing
         )
         
+        self.rubberBandChanged.connect(self.pickWiresInBox)
+        
         # Hide scrollbars
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -67,6 +69,16 @@ class CircuitView(QGraphicsView):
             event.accept(); return
         
         super().mousePressEvent(event)
+    
+    def pickWiresInBox(self, _rect: QRect, start: QPointF, end: QPointF):
+        """Box selection: Qt selects the whole wire, so note which branches the box touches"""
+        if _rect.isNull(): return    # The box is gone, keep what it selected
+        box = QRectF(start, end).normalized()
+        adding = QGuiApplication.keyboardModifiers() & KeyMod.ControlModifier
+        for wire in self.cscene.wires:
+            pins = wire.branchesIn(box)
+            if adding: pins += wire.selectedBranches()
+            wire.pickBranches(pins or None)
     
     def mouseMoveEvent(self, event: QMouseEvent):
         mousepos = event.position()

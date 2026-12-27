@@ -443,6 +443,8 @@ Files (local): `scratch/2026-12-23-optimize-time/`.
 
 ## 18. Next task: new `optimize()`, loop detection and bitmap sweep (set 2026-12-23)
 
+**Changed 2026-12-26:** the time order is dropped and today's order stays (`Failed_Paths.md`). The bitmap sweep and loop detection remain.
+
 The author's top priority. The three parts depend on each other: the bitmap alone is only right with the new order, the order needs the loop cuts, and the loop alarm needs the number of cuts.
 
 ### 18.1 What each part does
@@ -543,3 +545,74 @@ V = live gates and inputs, k = cuts. Earlier tests used random circuits; these a
 - **Edits:** restored in undo order, 7.1 million edits gave 0 wrong gates. Restored out of order (a deleted gate comes back after its old pin was rewired) gates can end up wrong. The API should refuse or document that.
 
 Files (local): `scratch/2026-12-23-limits/`.
+
+## 21. When gate order changes the answer: by flip-flop design (2026-12-27)
+
+**Finding.** With flip-flops built from plain gates, the answer of an ordered sweep can depend on the order the gates are stored in. Whether it does is decided by the flip-flop design together with the order. No sweep order we tried is right for every design. `propagate()` and timed mode were right for every working design.
+
+The effect itself is not new (`Related_Works.md` 0.8). What we did not find elsewhere is this comparison by flop design, the exact order condition, and the fixes that fail.
+
+### 21.1 The exact condition for two 7474 flops in a row
+Flop A feeds flop B, both 6-NAND 7474s with a clear pin. On a clock edge that changes the data, B wrongly takes A's new value if and only if the order has **A2 < Aq < B4 and Aq < B3**:
+
+* A2 = A's gate that reads the clock and opens on this edge; Aq = A's output; B4 = B's gate that reads the data; B3 = B's gate that reads the clock and should close it.
+* In words: the scan carries the edge through A and into B's data gate before B has seen the edge.
+* First clock edge, 4,200 circuits, all 6 orders of the inputs: 708 of 708 circuits with this order were wrong, 0 of the 3,492 others.
+* Real propagation cannot do this: B's own clock gate is one gate from the clock, and A's output is further away.
+
+### 21.2 Seventeen flop designs
+Shift registers, counters and counters with an AND-gated clock, 2-8 bits, known answers, data reset first, gates **and inputs** stored in random order. 17 designs, 13 of them also with a clear pin: 30 variants, 1,000 circuits per variant and circuit type. Percent wrong, range over the three circuit types:
+
+| Flop design | `propagate` | Today's sweep | Latch cut | Latch cut, clock's own gates first |
+|---|---:|---:|---:|---:|
+| 7474 and 74109 without clear pin; 6-NOR 7474 | 0 | 0 | 0 | 0 |
+| **7474 with clear pin** | 0 | **5-22%** | 0 | 0 |
+| **74109 with clear pin** | 0 | **5-13%** | 0 | 0 |
+| **7474 with clear, drawn with AND + NOT** | 0 | **4-21%** | 0 | 0 |
+| This project's flops (`DFF_gate`, `DFFSR_gate`) | 0 | 0 | 0 | 0 |
+| Other master-slave (9 NAND, NOR latches, JK), LSSD, dual-edge | 0 | 0 | 0 | 0 |
+| **Earle latch pair; mux latch pair with cover term** | 0 | 0 | **0-30%** | 0 |
+| Bare mux latch pair, hold path first (delayed clock) | 0 | 0 | 0 | **up to 47%** |
+| **74112; pulsed latch (edge detector)** | 0 | **100%** | **100%** | **100%** |
+| Bare mux latch pair (faulty design) | 92-94% | 0-18% | 0-44% | 0-51% |
+
+* "Latch cut" = latch pairs first, clock readers first inside that block. The last column was run with 600 circuits per cell.
+* **Why this project's flops are safe here:** their clock inverter is in no loop, so the sort places it before every latch gate. A 7474 has its clock gates inside the loops, where the sort has no fixed order for them. They still fail in self-clearing counters (10.3, 10.4).
+* **74112 and pulsed latch** work by gate delay. A sweep has no delays, so no order can help.
+* **The bare mux latch** is a faulty circuit (static hazard), not an engine fault. Timed mode gives the right answer there.
+* **Clock last makes it worse** on 7474 shift registers (46% wrong). Clock first gives 0 there, but leaves about 9% on gated clocks.
+* Section 10.3 shows 0 for today's sweep on 7474 shift registers. That test did not vary where the inputs are stored. **Always shuffle the inputs too.**
+
+### 21.3 `propagate()` and timed mode
+* The working flop variants: 52,200 of 52,200 right in each. 41 older circuit types (gated, divided, ripple, self-clearing): 162,594 of 162,594 in each.
+* Control: with one wrong gate put in on purpose, the same check caught it in 381-382 of 400 circuits.
+* Known limits: data that changes in the same step as the clock gives an order-dependent answer in `propagate()`; the AND + NOT latches and the 74112 can oscillate at power-up without a clear pin; the 74112 needs its slow gates.
+
+### 21.4 Real circuits
+Today's sweep against `propagate()`, every gate after every step, 57 clocked circuits, 5 input orders:
+
+* ISCAS89 (15) and ITC99 (21): no difference.
+* 14 OpenCores and Faraday circuits differ when each method powers up by itself. From the same start state, with the clocks moved one at a time: no difference in all 14. So it is the start state, not the order.
+* ac97_ctrl differs when its two clocks change in one call, not when they change one after the other. wb_dma has 60 unconnected inputs, and there `propagate()` itself differs when the gate order changes.
+* Our netlists use this project's flop, which is one of the safe ones. This does **not** show that real circuits with 7474-type flops are safe. The largest circuits got only 8 cycles, and the reference is `propagate()`, not Icarus.
+
+### 21.5 Icarus and Verilator
+Same gate-level flops, Icarus 13.0 and Verilator 5.054. Four fixed circuits per design, each written in 40 different line orders. Wrong runs of 160:
+
+| Flop | Icarus | Verilator | Verilator, `-O0` |
+|---|---:|---:|---:|
+| 7474 with clear | 0 | 38 | 0 |
+| 6-NOR 7474 with clear | 0 | 29 | 68 |
+| 74109 with clear | 0 | 25 | 0 |
+| This project's flop | 0 | 0 | 0 |
+
+* So the order of the lines in the file changes the result in Verilator as well.
+* Writing the same flops as `always @(posedge clk)`: 99 of 540 wrong becomes 0 of 540. Putting each flop's gates in a module does not fix it.
+* **Be fair to Verilator:** its manual says it does not support building flops or latches out of gate primitives, and it warned about the loops (`UNOPTFLAT`). Report this as a known limit of ordered evaluation, not as a bug found.
+
+### 21.6 What to do with it
+* Correct answers on any flop design: use `propagate()` or timed mode.
+* Sweep is safe on flops of this project's kind, apart from self-clearing counters. No sort by itself makes it safe in general. Fixes that failed are in `Failed_Paths.md`, "Orders that should make the sweep always right".
+* **Limits of the study:** small circuits (2-8 bits), one engine, percentages depend on the random orders used, inputs changed one at a time.
+
+Files (local): `scratch/2026-12-27-latch-place/`, `-flop-styles/`, `-propagate-timed/`, `-repo-circuits/`.

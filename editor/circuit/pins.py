@@ -91,7 +91,7 @@ class PinItem(QGraphicsRectItem):
     # Events
     def itemChange(self, change: GraphicsItemChange, value):
         if change == GraphicsItemChange.ItemScenePositionHasChanged:
-            if self._wire: self._wire.updateShape()
+            if self._wire: self._wire.pinMoved(self)
         
         return super().itemChange(change, value)
     
@@ -178,6 +178,13 @@ class InputPin(PinItem):
 
     def disconnect(self):
         if self._wire: self._wire.cutSupply(self)
+
+    def returnToGate(self, scene: CircuitScene):
+        """A gate drops its last pins when they are empty. Undo and redo can still want one back"""
+        if self.parentComp or not self.logical: return
+        gate, index = self.logical
+        comp = scene.comp_registry[gate.location]
+        if comp: comp.setInputCount(index + 1)
 
     def poll_update(self) -> bool:
         return False

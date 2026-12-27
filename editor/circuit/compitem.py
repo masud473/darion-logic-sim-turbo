@@ -222,12 +222,12 @@ class CompItem(QGraphicsItem):
         
         pinlist.pop(index)
         pin.setParentItem(None)  # pyright: ignore[reportArgumentType]
-        self.cscene.removeItem(pin)
+        if pin.scene(): pin.scene().removeItem(pin)    # The gate itself may just have been deleted
 
     def setPinPos(self, pin: PinItem, placement: QPointF):
         """Set `pin.facing` before calling"""
         pin.setPos(placement)
-        if pin._wire: pin._wire.updateShape()
+        if pin._wire: pin._wire.pinMoved(pin)
     
     def cutConnections(self):
         list_of_pinlists = self._pinslist.values()

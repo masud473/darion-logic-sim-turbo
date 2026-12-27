@@ -5,22 +5,27 @@ Rewritten 2026-12-22, updated 2026-12-25. The scratch scripts and folders named 
 ---
 # Open
 
-## 0. Late: new `optimize()`, loop detection and bitmap sweep (moved behind everything except macros, 2026-12-25)
-One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` section 18.
+## 0. Late: bitmap sweep and loop detection (moved behind everything except macros, 2026-12-25)
+One piece of work, in a scratch build first. Plan: `Sweep_Methods.md` section 18, without its time order: dropped 2026-12-26, today's order stays (`Failed_Paths.md`).
 * [ ] Loop detection in C++: leftovers in list order, alarm after too many sweeps. After the alarm, look for a repeated state before calling it endless (2V and k+1 are not proven bounds). Measure its cost.
 * [ ] `optimize('simulate')`: try plain first-reached BFS instead of the topological BFS (1.16x for `propagate` over 50k gates, about even below; scratch only). Measure its build time, macros and ICs. The sweep keeps its own order. Also test orders for the timed mode.
 * [ ] Right answers: small random families, 156 circuits, RISC-V, edits after `optimize()`, macro flops, Icarus and Verilator.
 * [ ] When `propagate()` reaches its limit, try the sweep before the timed queue (16.1; tested in a copy).
 * [ ] Speed of the C++ build against `propagate` and today's sweep. The "before" numbers are stored (2026-12-25, 80 circuits, three pinned runs): `scratch/2026-12-25-todo-tests/results/speed_summary.json` (taken before the audit: measure `usb_funct`, `ac97_ctrl`, `mem_ctrl` and `vga_lcd` again, their clocks changed).
 * [ ] Find and read the papers still missing in `research/papers/README.md`.
-* [ ] Move it into `reactor/` (author's approval), then measure Claim 5 again. This also fixes today's `sweep`, which is wrong on some circuits built from loose gates (self-clearing counters, latch-gated 7474 flops; `Sweep_Methods.md` 10.4). Until then, use `propagate` for judging.
+* [ ] Move it into `reactor/` (author's approval), then measure Claim 5 again. The bitmap alone does not fix today's `sweep`, which is wrong on some circuits built from loose gates (self-clearing counters, latch-gated 7474 flops; `Sweep_Methods.md` 10.4); that needs a latch cut in the order. Until then, use `propagate` for judging.
 
 ## 1. Engine correctness (needed by any circuit judge)
-* [ ] **`truthTable()` must not change the circuit** (later): run it on a copy of the circuit, made through the JSON format (author's idea, 2026-12-25). Warn when the circuit has loops.
-
+* [ ] **Judge** (design decided 2026-12-25; the author builds it with the web version). No engine change needed, and no `truthTable()`.
+  1. Each question gives the pin names, like a function signature: inputs `A`, `B`, outputs `Sum`. The judge loads its own copy of the file and finds the pins by label. Labels survive saving and loading (checked).
+  2. Check the labels before testing, because the engine does not: no duplicates (it accepts two inputs called `A`), spaces trimmed, nothing missing or extra, inputs are variables and outputs are output pins.
+  3. A test is a list of steps: set inputs, expect outputs. It starts with a reset through the circuit's own `rst` pin, not the engine's `reset()`, which only goes back to power-up. The reset rules are under Done, "Same answer in any gate order".
+  4. No `rst` pin: plain logic needs no reset, a latch is set through its own inputs, a memory is written before it is read.
+  5. Creating a `Circuit` puts the whole program in design mode: set the mode again afterwards.
 * [ ] **Judge: missing resets it can still miss.** One flop without a reset, in circuits of 8 to 100 flops: with 30 mid-run resets, 6 of 200 were still accepted in some gate orders and rejected in others. That flop held 0 at every reset, so only its power-up value was wrong. Unknown starting values would show it (`Design_Notes.md` 4.3).
 
 ## 2. Speed
+* [ ] **Judge checking in C++:** one function that runs all test rows and counts the wrong ones. Checking from Python is 39% of the time of a small job, 5% of a large one (`scratch/2026-12-26-arena-judge`). Building circuits without Python objects is a bigger step, to decide after this one.
 * [ ] **Truth-table groups, after section 0** (`Sweep_Methods.md` section 19): 1.43x over the new sweep on real circuits in a test program, up to 5.6x. First decide how a folded gate is read and edited, and how unknown values work.
 
 ## 4. Test tooling and docs
@@ -44,9 +49,10 @@ One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` secti
 * [ ] An ARM and an Intel machine (`Research_Notes.md` 6b); only one older x86 is covered.
 
 ## 7. Paper (last, after the engine is finished, decided 2026-12-25)
-* [ ] **Main figure** - cumulative ablation: add one optimization at a time and measure each step, in the full engine. Include packed hitlists and macro dispatch, and record both in `Benchmark/9700X.md`.
+* [ ] **Main figure** - cumulative ablation: add one optimization at a time and measure each step, in the full engine. Include packed hitlists and macro dispatch, and record both in `Benchmark/9700X.md`. Measured 2026-12-26 on 14 circuits without macros (1.90x in four steps, last section of that file); macro dispatch and the drawing are still open.
 
 ## Parked
+* Low priority: the Truth Table button changes a circuit with memory (a 4-bit counter lost its count; plain logic is unharmed). Fix: run `truthTable()` on a JSON copy (author's idea). Tested 2026-12-25 on 8 circuits: the original stays untouched and the copy takes 0.2 ms or less. Match the gates component by component, not by position. Warn when the circuit has loops: its table depends on the order of the rows.
 * Edits through the sweep in COMPILE mode: dropped by the author (2026-12-25). Edits keep using `propagate`; it only costs time on very deep circuits (hyp: 0.28 s per edit).
 * Prefetch in `propagate`: dropped by the author (2026-12-25). It measured 1.19x in a scratch build.
 * More visual simulators: not needed, Logisim-evolution and Digital are enough (2026-12-25).
@@ -59,7 +65,7 @@ One piece of work, in a scratch build first. Full plan: `Sweep_Methods.md` secti
 ---
 # Works in scratch, not in the app yet
 Built and tested in a copy. Each one still has an open item above.
-* New gate order with the bitmap sweep (section 0)
+* Bitmap sweep with today's gate order (section 0)
 * Truth-table groups, 1.43x, in a test program (section 2)
 * Trying the sweep when `propagate()` reaches its limit (section 0)
 * Macro-to-Q edge in the sort, 1.21x (section 5)
@@ -146,6 +152,7 @@ Newest first in each group. Details: `CHANGELOG.md` (from 2026-12-24), `research
 
 ### Tried and dropped
 More in `research/Failed_Paths.md`.
+* [x] Sorting the gates by time in `optimize()`: no faster than today's order, also when made exactly topological (77 circuits, 2026-12-26)
 * [x] Converting projects with ICs from before 2026-09-05: not needed, old files are not supported (2026-12-25)
 * [x] Tarjan (loop-based) memory layout, dropped 2026-12-22
 * [x] Cutting flip-flop loops in the order (Claim 12), replaced by macros

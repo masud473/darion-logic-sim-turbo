@@ -37,6 +37,7 @@ def appear(scene: "CircuitScene", comps: list[CompItem], wires: list[WireItem]):
         scene.wires.append(wire)
         wire.source.setWire(wire)
         for pin in wire.supplies:
+            pin.returnToGate(scene)
             pin.setWire(wire)
             pin.parentComp.poll_update()
         wire.updateShape()
@@ -65,7 +66,9 @@ class AddCompCommand(QUndoCommand):
 
 
 class DeleteCommand(QUndoCommand):
-    def __init__(self, scene: "CircuitScene", comps: list[CompItem], wires: list[WireItem]):
+    def __init__(self, scene: "CircuitScene", comps: list[CompItem], wires: list[WireItem],
+                 branches: list[tuple[WireItem, list[InputPin]]] = []):
+        """`branches`: wires that lose only some of their input pins"""
         super().__init__()
         self.scene = scene
         self.comps = comps
@@ -74,14 +77,28 @@ class DeleteCommand(QUndoCommand):
         # The selected wires, and every wire attached to a deleted component
         attached = [pin.getWire() for comp in comps for pins in comp._pinslist.values() for pin in pins if pin.hasWire()]
         self.wires = list(dict.fromkeys(attached + wires))
+        self.branches = [(wire, pins) for wire, pins in branches if wire not in self.wires]
 
     def redo(self):
-        self.cut = logic.hide(self.units, [pin.logical for wire in self.wires for pin in wire.supplies])
+        cut_pins = [pin for wire in self.wires for pin in wire.supplies]
+        cut_pins += [pin for _, pins in self.branches for pin in pins]
+        self.cut = logic.hide(self.units, [pin.logical for pin in cut_pins])
         disappear(self.scene, self.comps, self.wires)
+        for wire, pins in self.branches:
+            for pin in pins:
+                wire._cutSupply(pin)
+                pin.parentComp.poll_update()
+            wire.setSelected(False)
+            wire.updateShape()
 
     def undo(self):
         logic.reveal(self.units, self.cut)
         appear(self.scene, self.comps, self.wires)
+        for wire, pins in self.branches:
+            for pin in pins:
+                wire._addSupply(pin)
+                pin.parentComp.poll_update()
+            wire.updateShape()
 
 #TODO: clean-up
 class ConnectCommand(QUndoCommand):
@@ -104,6 +121,7 @@ class ConnectCommand(QUndoCommand):
         source = self.source_pin
 
         # Visual (UI) Connection
+        source.setWire(g_wire)    # undo() took it away
         g_wire._addSupply(t_pin)
         
         if g_wire not in scene.wires:
@@ -250,6 +268,7 @@ class SwapWireCommand(QUndoCommand):
             t_wire._cutSupply(target)
         
         # Connect g_wire to target
+        g_wire.source.setWire(g_wire)    # undo() took it away
         g_wire._addSupply(target)
         
         # Logically connect/disconnect

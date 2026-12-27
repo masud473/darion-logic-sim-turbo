@@ -300,6 +300,31 @@ The measured reversal of Maurer's dispatch trade-off on modern CPUs is a finding
 - **Bug:** `truthTable()` changes the circuit. On a latch it flipped the stored bit; on b14 it changed 2,207 of 14,263 gates. It also gives a table for circuits with memory, where a row depends on the rows before it.
 - **Macros:** left out until the refactor.
 
+### 0.8 Who else saw gate order change the answer (2026-12-27)
+
+Our results: `Sweep_Methods.md` section 21. **Do not claim to be the first to see the effect.** "Not found" means in these searches.
+
+| Source | What it shows | What it does not have |
+|---|---|---|
+| Eichelberger 1965; Brzozowski and Seger; Shiple et al. 2002 | Theory of races and hazards. Ternary simulation gives a result that does not depend on gate order | No measurement of simulators |
+| arXiv 2111.04913 (2021), the vlang paper | Verilator wrong on two circuits (addertree, gcd) because of feedback paths; Icarus and ModelSim right | No study of gate order or flop design |
+| DigiSim, github.com/Mani212005/DigiSim, pull request 60 (2026-12-25) | NAND counter wrong in 13 of 150 random placement orders, then fixed | One circuit type, no cause by flop design, no speed |
+| Verilator manual | Says flops and latches built from gate primitives are not supported | |
+| US 5,392,227 (1992), US 10,423,740 | Patents near the topic | |
+| US 5,805,859 (Synopsys, order of simultaneous events) | **Not read:** the page refused access | |
+
+**DigiSim (code read 2026-12-27).** A browser tool for drawing circuits, down to transistors and analog parts, with photo-to-circuit planned. Not related in method:
+- Before the fix it evaluated every gate in placement order, up to 50 passes, updating at once. Now it runs waves in which all gates look first and then change together. Gates that keep flipping are then updated one at a time.
+- No gate sorting and no bitmap found in its simulation code, and no speed measurements seen.
+- Dates: its fix is from 2026-12-25. Our explanation (`Sweep_Methods.md` 10.4) was committed on 2026-12-24 (b5dffd6).
+- Suggested sentence: "The same order effect was reported independently in DigiSim, a browser-based simulator, for NAND counters."
+
+**New as far as we found:** the comparison over 17 flop designs, the exact order condition for the 7474 pair, the fixes that fail and on which design, and the same circuits with only their lines reordered in Verilator.
+
+**To do before submission:** read US 5,805,859, and add BibTeX entries for DigiSim, the vlang paper and Eichelberger.
+
+---
+
 ## 5. Ready-to-Cite Bibliography (BibTeX Format)
 
 ```bibtex

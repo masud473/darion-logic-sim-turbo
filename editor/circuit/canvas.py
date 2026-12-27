@@ -13,6 +13,7 @@ from .catalog import (
     InputComp, OutputComp,
     GateComp, IC_Comp
 )
+from .wirepath import LineMap
 from .commands import AddCompCommand, DeleteCommand, ConnectCommand, PasteCommand, MoveCommand, SetInputCountCommand, SwapWireCommand, DisconnectWireCommand
 
 
@@ -20,12 +21,15 @@ from .commands import AddCompCommand, DeleteCommand, ConnectCommand, PasteComman
 
 
 class CircuitScene(QGraphicsScene):
+    PIN_CLICK_RADIUS = 8    # This close to an output pin, a click starts a new wire
+
     def __init__(self):
         super().__init__()
         self.undo_stack = QUndoStack(self)
 
         self.comps: list[CompItem] = []
         self.wires: list[WireItem] = []
+        self.wire_lines = LineMap()    # Lines taken by wires, so that signals don't lie on top of each other
 
         # Stores ic_data by indexing: helpful for serializing IC by just
         # passing the index instead of packaging the whole data
@@ -58,6 +62,17 @@ class CircuitScene(QGraphicsScene):
         self.ghostPin.setAcceptedMouseButtons(MouseBtn.NoButton)
 
         self.addItem(self.ghostPin)
+
+        # Wiring backwards: from an input pin to an output. `ghostOutput` stands in for the output
+        self.backWire: WireItem|None = None
+        self.ghostOutput = OutputPin(cast(CompItem, None), QPointF(), Facing.EAST)
+        self.ghostOutput.hide()
+        self.ghostOutput.setEnabled(False)
+        self.ghostOutput.setAcceptedMouseButtons(MouseBtn.NoButton)
+        self.addItem(self.ghostOutput)
+
+        # A wire that was pressed. Dragging it starts a new branch
+        self._pressed_wire: tuple[WireItem, QPointF]|None = None
 
         self.idle_frames = 0
 
@@ -283,6 +298,56 @@ class CircuitScene(QGraphicsScene):
     
     
     # Wires	Management
+    def startWiring(self, source: OutputPin):
+        """The normal way: from an output, or from a wire that is already there"""
+        self.setState(EditorState.WIRING)
+        w = source.getWire()
+        if w is None:
+            self.ghostWire = WireItem(source, self.ghostPin)
+            self.addItem(self.ghostWire)
+        else:
+            self.ghostWire = w
+            self.ghostWire.addSupply(self.ghostPin)
+
+    def startBackWiring(self, target: InputPin):
+        """From an empty input pin. The wire is only a picture until an output is found"""
+        self.setState(EditorState.WIRING)
+        self.ghostOutput.setPos(target.scenePos())
+        self.backWire = WireItem(self.ghostOutput, target)
+        self.addItem(self.backWire)
+
+    def stopBackWiring(self) -> InputPin|None:
+        """Removes the picture. Returns the input pin it started from"""
+        wire = self.backWire
+        if wire is None: return None
+        self.backWire = None
+        self.setState(EditorState.NORMAL)
+        pin = wire.supplies[0]
+        pin.setWire(None)
+        self.ghostOutput.setWire(None)
+        self.removeItem(wire)
+        return pin
+
+    def sourceAt(self, pos: QPointF, item: QGraphicsItem|None) -> OutputPin|None:
+        """The output that a click means: a pin, a wire, or a component with a single output"""
+        if isinstance(item, OutputPin): return item
+        wire = self.wireAt(pos)
+        if wire: return wire.source
+        if isinstance(item, CompItem): return self.onlyOutput(item)
+        return None
+
+    @staticmethod
+    def onlyOutput(comp: CompItem) -> OutputPin|None:
+        outputs = [pin for pins in comp._pinslist.values() for pin in pins if isinstance(pin, OutputPin)]
+        return outputs[0] if len(outputs) == 1 else None
+
+    def finishBackWiring(self, source: OutputPin|None):
+        if source is None or self.backWire is None: return
+        # From here on it's a normal wire, so undo, redo and saving need nothing extra
+        target = self.stopBackWiring()
+        self.startWiring(source)
+        self.finishWiring(target, False)
+
     def finishWiring(self, target: QGraphicsItem|None, multiWireMode: bool) -> bool:
         g_wire = self.ghostWire
         if g_wire is None: return False
@@ -314,6 +379,7 @@ class CircuitScene(QGraphicsScene):
                 
                 # Solo select the finished wire
                 self.clearSelection()
+                g_wire.pickBranches([target])
                 g_wire.setSelected(True)
                 
                 # Attach wire to pin using undo command
@@ -328,7 +394,10 @@ class CircuitScene(QGraphicsScene):
         return False
     
     def skipWiring(self):
-        if self.checkState(EditorState.WIRING):
+        if self.backWire:
+            self.stopBackWiring()
+            self.updateHoverStatus(self.hoveredPin, None, True)
+        elif self.checkState(EditorState.WIRING):
             self.setState(EditorState.NORMAL)
             gwire = self.ghostWire
             self.ghostWire = None
@@ -401,7 +470,7 @@ class CircuitScene(QGraphicsScene):
 
         ### Find proxy pin if needed, since pin is now peeking
         if proxying:
-            pin = comp.proxyPin()    # pyright: ignore
+            pin = self.onlyOutput(comp) if self.backWire else comp.proxyPin()    # pyright: ignore
         
         ### Check hovering for pins
         if (hpin is not pin) or (self.hoverViaProxy != proxying) or forced:
@@ -414,10 +483,13 @@ class CircuitScene(QGraphicsScene):
             if pin:
                 S = self.checkState(EditorState.WIRING)
                 I = isinstance(pin, InputPin)
-                highlightCondition = ((I == S) and not(pin.hasWire() and I))
+                if self.backWire: highlightCondition = not I
+                elif S or proxying: highlightCondition = ((I == S) and not(pin.hasWire() and I))
+                else:             highlightCondition = not(pin.hasWire() and I)    # A wire can start at both
 
                 pin.highlight(highlightCondition, proxying)
                 self.ghostPin.setPos(pin.scenePos())
+                self.ghostOutput.setPos(pin.scenePos())
         
         self.hoverViaProxy = proxying
 
@@ -443,28 +515,60 @@ class CircuitScene(QGraphicsScene):
         
         if self.hoveredPin is None:
             self.ghostPin.setPos(GRID.snapF(mousepos))
+            self.ghostOutput.setPos(GRID.snapF(mousepos))
+
+        # Dragging a wire: start a new branch
+        if self._pressed_wire and event.buttons() & MouseBtn.LeftButton:
+            wire, start = self._pressed_wire
+            if (mousepos - start).manhattanLength() >= GRID.SIZE:
+                self._pressed_wire = None
+                if wire.scene() is self and self.checkState(EditorState.NORMAL): self.startWiring(wire.source)
         
         self._last_mouse_pos = mousepos
         return super().mouseMoveEvent(event)
 
 
 
+    def gateRects(self) -> list[tuple[float, float, float, float]]:
+        """left, top, right, bottom of every component"""
+        rects = [comp.mapRectToScene(comp.getRect()) for comp in self.comps]
+        return [(rect.left(), rect.top(), rect.right(), rect.bottom()) for rect in rects]
+
+    def wireAt(self, pos: QPointF) -> WireItem|None:
+        """The wire a click should go to. The click zone of a gate reaches one grid step past its body,
+        and lies on top of the wires. A wire wins there, except close to an output pin"""
+        wires: list[WireItem] = []
+        for item in self.items(pos):
+            if isinstance(item, WireItem):
+                if item is not self.backWire: wires.append(item)
+            elif isinstance(item, CompItem):
+                if item.mapRectToScene(item.getRect()).contains(pos): return None
+            elif isinstance(item, OutputPin):
+                if QLineF(item.scenePos(), pos).length() <= self.PIN_CLICK_RADIUS: return None
+        return min(wires, key=lambda wire: wire.distanceTo(pos), default=None)
+
+    def mouseDoubleClickEvent(self, event: QGraphicsSceneMouseEvent):
+        if self.checkState(EditorState.NORMAL) and event.button() == MouseBtn.LeftButton:
+            wire = self.wireAt(event.scenePos())
+            if wire: wire.mouseDoubleClickEvent(event); return
+        super().mouseDoubleClickEvent(event)
+
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent):
         item = self.itemAt(event.scenePos(), QTransform())
         btn = event.button()
         LMB_normal = self.checkState(EditorState.NORMAL) and btn == MouseBtn.LeftButton
 
-        if LMB_normal and isinstance(item, OutputPin):
-            # Start Wire Connection
-            self.setState(EditorState.WIRING)
-            w = item.getWire()
-            if w is None:
-                self.ghostWire = WireItem(item, self.ghostPin)
-                # self.ghostWire.setFlag(QGraphicsItem.ItemIsSelectable, False)
-                self.addItem(self.ghostWire)
-            else:
-                self.ghostWire = w
-                self.ghostWire.addSupply(self.ghostPin)
+        if LMB_normal:
+            wire = self.wireAt(event.scenePos())
+            if wire:
+                self._drag_start_positions = {}
+                wire.mousePressEvent(event)
+                if not event.modifiers() & KeyMod.ControlModifier: self._pressed_wire = (wire, event.scenePos())
+                return
+
+        # Start Wire Connection
+        if LMB_normal and isinstance(item, OutputPin): self.startWiring(item)
+        if LMB_normal and isinstance(item, InputPin) and not item.hasWire(): self.startBackWiring(item)
         
         super().mousePressEvent(event)
 
@@ -482,10 +586,13 @@ class CircuitScene(QGraphicsScene):
         scenepos = event.scenePos()
         btn = event.button()
         item = self.itemAt(scenepos, QTransform())
+        if btn == MouseBtn.LeftButton: self._pressed_wire = None
 
         if self.checkState(EditorState.WIRING):
             # Wiring: Finish?
-            if btn == MouseBtn.LeftButton:
+            if btn == MouseBtn.LeftButton and self.backWire:
+                self.finishBackWiring(self.sourceAt(scenepos, item))
+            elif btn == MouseBtn.LeftButton:
                 self.finishWiring(
                     item,
                     bool(event.modifiers() & KeyMod.ShiftModifier)
@@ -698,17 +805,21 @@ class CircuitScene(QGraphicsScene):
         self.skipWiring()
         comps_to_delete = []
         wires_to_delete = []
+        branches_to_delete = []
         for item in self.selectedItems():
             if item.scene() is None:
                 continue
 
             if isinstance(item, WireItem):
-                if item in self.wires: wires_to_delete.append(item)
+                if item not in self.wires: continue
+                pins = item.selectedBranches()
+                if len(pins) == len(item.supplies): wires_to_delete.append(item)
+                elif pins:                          branches_to_delete.append((item, pins))
             elif isinstance(item, CompItem):
                 if item in self.comps: comps_to_delete.append(item)
         
-        if comps_to_delete or wires_to_delete:
-            cmd = DeleteCommand(self, comps_to_delete, wires_to_delete)
+        if comps_to_delete or wires_to_delete or branches_to_delete:
+            cmd = DeleteCommand(self, comps_to_delete, wires_to_delete, branches_to_delete)
             self.undo_stack.push(cmd)
     
     def selectNone(self):

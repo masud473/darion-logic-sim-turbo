@@ -165,3 +165,14 @@ The design of the next task (`optimize()`, loop detection, bitmap sweep) is in `
 ### 4.3 Partially unknown inputs
 
 * Partially unknown inputs: make the result independent of event order without losing latch start-up. Constraint (author, 2026-10-25): unknown is a debugging marker and a gate with some known inputs must still evaluate from the known ones, because that is what starts cross-coupled latches and gate-level flops from design mode (Icarus's 4-state rules keep them `x`, `Design_Notes.md` section 2b). Rejected: "any unknown input gives unknown" and the standard controlling-value rule, which would leave such loops unknown. Candidate: a gate is unknown only when every connected input is unknown, and otherwise evaluates from its known inputs on every path (drop the forced unknown on a trigger). That still needs a stored count of unknown inputs per gate, so the output can return to known when an input resolves and can become unknown when the last known input goes: for example counted like unconnected pins in `inputlimit`, with a per-edge unknown flag (`Profile` has five unused bytes). The 24-byte gate has no spare byte and a larger struct was measured to cost time (`Claims.md` Claim 13, struct size), and the edge update runs for every circuit, so measure the cost first with the pinned protocol, and check every gate-level flop design (`DFF_gate.json`, `DFFSR_gate.json`, ITC99 and ISCAS89 raw-gate netlists) still starts and matches Icarus.
+
+### 4.4 Saving wire paths (2026-12-26)
+
+Wire paths are worked out again each time a project opens. Saving them would remove that search (0.47 s for 232 parts and 438 connections) and bring the wires back exactly as they were left. Decided to wait, and to build it together with corners that can be moved by hand, which need it.
+
+* **What to save:** only the corners. The ends are the pins, and each corner changes just one number, x or y. One flag says whether the first piece is horizontal. This adds 7 to 15% to the file (10 KB on 67 KB, six files measured); saving every point adds 25 to 54%.
+* **Where:** next to the `wire` number of each input pin, because an input pin has only one wire.
+* **Check when opening:** the path must still fit its two pins (a file edited by hand, or a gate whose size changed). If not, search as today.
+* **Old files** have no paths. They open as today and are fast after one save.
+* Saved paths must also go into the `LineMap` when opening, so that new wires keep away from them.
+* Wire bundles are a separate design: `Wire_Bundles.md`.

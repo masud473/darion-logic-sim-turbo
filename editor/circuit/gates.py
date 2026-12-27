@@ -347,7 +347,8 @@ class GateComp(CompItem):
         if self.cscene.peeking_disabled: return
         if (self.proxyIndex == len(self.inputPins)
                 and len(self.inputPins) < self.maxInput
-                and self.cscene.checkState(EditorState.WIRING)):
+                and self.cscene.checkState(EditorState.WIRING)
+                and not self.cscene.backWire):    # Looking for an output, not an input
             self.peekingPin = self.pushGatePin()
             self.updateShape()
 

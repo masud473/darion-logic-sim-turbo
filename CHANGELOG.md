@@ -3,6 +3,115 @@
 What changed, newest first. Each entry also says what was left out on purpose and what is still open.
 Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
 
+## 2026-12-27: Gate order and flip-flop designs written up
+
+The engine did not change. An ordered sweep can give a wrong answer depending on the flip-flop design and the gate order. Measured on 17 flop designs, 57 clocked real circuits, Icarus and Verilator: `research/Sweep_Methods.md` section 21. Fixes that failed, and the two-phase `propagate` (0.80x): `research/Failed_Paths.md`. Who else saw it: `research/Related_Works.md` 0.8.
+
+### Not done
+- Nothing was changed in the sweep. Self-clearing counters and 7474-type flops with a clear pin can still go wrong there; `propagate` and timed mode are right on them.
+- US 5,805,859 has not been read, and the BibTeX entries are missing.
+
+## 2026-12-26: Each optimization measured on its own
+
+The engine did not change. From the object-based engine to today's `propagate`: 1.90x on 14 circuits (flat gates 1.26x, one rule 1.34x, reordering 1.06x, packed lists 1.06x). Tables: `Benchmark/9700X.md`, last section.
+Against other simulators on 12 circuits, without their windows: Logisim-evolution 82x slower than `propagate` (21.5x against timed mode), Digital 7.7x, Icarus 10.2x. All outputs were checked: 0 wrong rows.
+
+### Not done
+- Macro flops as a step, and the figure itself.
+
+## 2026-12-26: Large circuits open faster
+
+A circuit with 232 parts and 438 connections took 0.78 s to open, because of the search for free lines (0.07 s with the old curves). Now 0.47 s. The search drops a path as soon as it costs more than the best one, and remembers the price of pieces that come back. All 1,364 paths in six circuits, before and after moving gates, are the same as before.
+
+### Not done
+- Opening is still slower than with curves. Saving the paths in the project file would remove the search, but changes the file format.
+
+## 2026-12-26: Wires that start anywhere
+
+### Added
+- **A wire can start at an empty input pin** and end at an output pin, a wire, or a component with one output.
+- **Dragging a wire** starts a new branch from it.
+
+### Fixed
+- Redo could attach a wire to an input pin its gate had dropped, and deleting that wire then failed. The gate now gets its pin back first.
+- Deleting a gate while its extra pin was showing raised an error.
+
+### Checked
+- 16 checks on starting wires, with simulated clicks, and random mouse actions.
+
+### Decided
+- Wire bundles (several wires drawn as one line) worked but were taken out again: too much to learn at once. The design is in `research/Wire_Bundles.md`.
+
+### Not done
+- Deleting a gate still cuts other gates fed by the same output.
+
+## 2026-12-26: Signals no longer lie on top of each other
+
+Each wire chose its path without looking at the others, so different signals often shared one line and could not be told apart. A wire now sees which lines are taken and moves to a free one beside them.
+
+### Changed
+- A wire keeps its simple path if that is free. Otherwise it tries lines nearby, away from other gates (`route_beside` in `editor/circuit/wirepath.py`).
+- Only the wires of a gate that moves look for a new path; the others stay. Wires whose two gates move together keep their shape.
+
+### Result
+Length of wire lying on another signal, in canvas units (one grid step is 12):
+
+| Circuit | Before | Now |
+|---|---|---|
+| 8-bit binary adder | 46,392 | 0 |
+| 4-bit adder-subtractor | 4,121 | 99 |
+| XOR Error Latch | 113 | 0 |
+| JK counter, two on one canvas | 5,340 | 240 |
+
+Opening the 8-bit adder takes about 0.2 s. Dragging one gate of the counter takes at most 14 ms per step.
+
+### Not done
+- In tight places a little overlap remains, and wires can still pass behind gates.
+- Paths are not saved. They are worked out again on opening, so a wire can take another free line than before.
+
+## 2026-12-26: Redo no longer loses a wire
+
+After undo and redo of a new wire, its output pin did not know the wire, so saving left it out and it was gone after reopening. The same happened when the wire replaced another one on an occupied pin. Both are fixed in `editor/circuit/commands.py`. Checked by saving and reopening after undo and redo, and with random mouse actions that compare every wire with its pins.
+
+## 2026-12-26: Right-angle wires
+
+Wires were curves, one per input, and hard to follow. They are now straight lines on the grid. The engine, undo and the save format did not change; old circuits open with the new wires.
+
+### Changed
+- Wires run straight and turn just before the input pin, so branches of one output share a line. They go around their own two gates.
+- A dot marks each place where a wire splits.
+- Clicking a shared line selects every wire that runs through it; past the split it selects one.
+- The path is worked out in the new file `editor/circuit/wirepath.py`, only when an end moves, not on every signal change.
+- A wire that was only just started shows a dot on its pin. A first version drew nothing there, and going back to the pin and cancelling crashed the app.
+- Wires can be clicked right up to a gate or lamp. Its invisible click zone, one grid step wide, used to take the click. Within 8 units of an output pin, a click still starts a new wire.
+
+### Checked
+- 20,000 random pin placements: every wire reaches both pins with right angles only. In 340 of them, with the pins very close or facing away, the wire doubles back over itself.
+- Off-screen in the real canvas: select, delete, undo, save and load, move, rotate, an IC, and two demo projects. Dragging an output with 200 wires costs about 10 ms per step.
+- Four random runs of about 35,000 mouse actions each (draw, cancel, delete, undo, redo, drag): no crash.
+
+### Not done
+- Wires can pass behind other gates.
+- Corners cannot be moved by hand.
+- `demos/projects/Adder using ICs.json` crashes the engine when its IC is loaded. It also happens without the editor.
+
+## 2026-12-26: Select and delete one wire
+
+Clicking a wire selected every wire of that output, marked them with one dashed box, and Delete removed them all. The engine did not change.
+
+### Changed
+- **Click** selects only the wire under the mouse. **Ctrl+click** adds or removes one, **double-click** selects every wire of that output, and a selection box takes only the wires it touches.
+- Selected wires are highlighted along their length; the dashed box is gone.
+- **Delete** removes only the selected wires, and undo brings them back.
+- Only the line itself can be clicked, not the empty space enclosed by the curves.
+
+### Checked
+- Simulated mouse clicks in the real editor canvas (off-screen): select, delete, undo, redo and drawing a new wire.
+
+### Not done
+- Deleting a gate still removes every wire of the outputs that feed it, also those going to other gates.
+- Right-clicking an input pin cuts its wire, except within about 10 units of the canvas centre.
+
 ## 2026-12-25: Same answer in any gate order, with a reset first
 
 The answer could depend on the order in which the gates were stored. Testing with a reset first solves this for correct circuits. The engine did not change; the rules are in `TODO.md` (Done).

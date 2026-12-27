@@ -133,6 +133,8 @@ The bitmap was chosen as the only sweep (`Sweep_Methods.md` section 11; 156 circ
 
 ## Sorting all gates by arrival time (2026-12-23)
 
+**Dropped for good 2026-12-26** (author), after checking that the order itself was right (`scratch/2026-12-26-bitmap-step1`, `topo.py`). It was exactly topological on the 20 loop-free circuits. On the 57 with loops, 70,892 of 3.87 million wires pointed backward without being in a loop, because `optimize()` skips wires into flop pins (`FLAG_BOUNDARY`); today's order has the same ones. An exact version (`Exact.h`, 0 such wires) was no better: against today's order 0.96x with the scan, 0.97x with the bitmap, 0.98x for `propagate`. Evaluations are the same within 0.3%.
+
 A tie with the depth-first topological order (0.99x on 78 real circuits, two runs); stacking loop gates adds nothing. Details: `Sweep_Methods.md`, section 13. **Reopen only if** `optimize()` may try two orders per circuit and keep the faster one (1.027x), or to use arrival times for finding loops, which works.
 
 ## Loop detection: what not to do (2026-12-23)
@@ -168,6 +170,39 @@ The fitted numbers are in `reactor/Circuit.pyx` since 2026-12-23 (the user's dec
 
 ## No memoization (branch `nomemo`, September and October 2026; measured 2026-12-24)
 Gates re-read all inputs instead of keeping a per-edge memo and a running count. Time against the engine just before it (10 circuits, geometric mean): first version `propagate` 1.21x, sweep 1.25x; second version, which evaluates each gate once per wave when its turn comes, 1.18x and 1.09x. The second version did beat the memo on c6288 (0.92x, sweep 0.84x) and in the sweep on c880, c7552 and voter (0.90-0.95x), but was 1.63x slower on b17. Today's engine: 0.63x and 0.80x. **Still open:** evaluating once per wave while keeping the memo. Data: `scratch/2026-12-24-nomemo/`.
+
+## Orders that should make the sweep always right (2026-12-27)
+
+Flip-flops built from gates, known answers. Background and designs: `Sweep_Methods.md` section 21.
+
+| Idea | Result | Why it failed |
+|---|---|---|
+| Latch cut: latch pairs first, clock readers first | Fixes the 7474 family, breaks Earle and covered mux latches (up to 30% wrong) | Latches now come before the clock's inverter, so the hold path opens too late |
+| Latch cut with the clock's own gates (NOT, AND) in front | Fixes both, breaks shift registers of the bare mux latch with a delayed clock (47%) | Every design needs a different order |
+| Clock stored last | 7474 shift registers 46% wrong, against 21% with random input order | Moves the clock gates behind the latch outputs |
+| Clock stored first | 7474 shift registers 0, gated clocks still about 9% wrong | The gate in the clock is still placed late |
+| All inputs moved to the end after sorting | No gate ever differs, speed 0.98-1.02x on 7 circuits | The sweep starts at the readers; an input's own place is never used |
+| Sort first, then place leftover loops latch by latch | At the end of the order it passes all flop designs except the delay-based ones, but 1,902-4,234 of 49,042 older circuits are wrong (today 3,613) | Also breaks this project's flop with a latch-gated clock (1-3%) |
+
+**Reopen only if** the order can use more than the wiring, or the sweep gets gate delays.
+
+## Two-phase `propagate()` (2026-12-27)
+
+Each wave first updates the inputs of all readers, then evaluates every touched gate once. The answer then cannot depend on gate order.
+
+| Test | Result |
+|---|---|
+| Speed against `propagate()`, 73 real circuits | **0.80x**, faster on none (sequential 0.82x, loop-free 0.73x) |
+| Waves / input updates | 1.01x / 1.10x, so the cost is the second pass, not more waves |
+| Power-up, 12 flop variants without a clear pin | Never settles, all 12. `propagate()` settles 11 |
+| 41 older circuit types with reset | 125,005 of 125,005 right, same as `propagate()` |
+| Real circuits from a settled start | ss_pcm, wb_dma and ac97_ctrl never settle (cause not traced; left out of the speed row) |
+
+Why it oscillates: both sides of a latch flip together for ever. Updating at once, as `propagate()` does, lets one side go first. The price is an order-dependent answer when data and clock change in the same step.
+
+This is our own strict version. DigiSim uses the same idea but updates stuck gates one at a time, so its latches do settle. **Reopen only if** independence from gate order is worth 20% of the speed, and then with such a step for stuck gates.
+
+Files (local): `scratch/2026-12-27-two-phase/`, `-latch-groups/`, `-inputs-last/`, `-flop-styles/`.
 
 ## Measurement traps
 
