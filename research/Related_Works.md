@@ -319,6 +319,39 @@ Our results: `Sweep_Methods.md` section 21. **Do not claim to be the first to se
 - Dates: its fix is from 2026-12-25. Our explanation (`Sweep_Methods.md` 10.4) was committed on 2026-12-24 (b5dffd6).
 - Suggested sentence: "The same order effect was reported independently in DigiSim, a browser-based simulator, for NAND counters."
 
+**Added 2026-12-28, for the order of `Sweep_Methods.md` 22.6:**
+
+| Source | What it shows | Difference from ours |
+|---|---|---|
+| US 7,080,365 (Sun, filed 2002, expired) | **Closest.** One pass per cycle: clock logic first (levels traced from the clock), then flops, then data logic | Flops are recognised from HDL code. A loop of plain gates stops the compiler. Read in part (first quarter; rest from a summary) |
+| **US 6,848,090** (Cadence, Jain and Reehal, filed 2001, granted 2005, expired) | **Same idea as our clock search** (`Sweep_Methods.md` 22.6d): start from feedback loops, set the candidate clock to 0 and to 1; if one value leaves a loop that stores the old value and the other does not, it is a latch and that signal is its clock | Transistor netlists, for verification and cycle simulation. The candidate clock is the first common point behind the control pins of the enable drivers. Nothing found on clear and set, gated clocks or pulses, nor on using the result to order gates. Description read through a reading agent, 2026-12-28; claims not checked |
+| US 6,601,221 (Altera, priority 1992, expired) | Finds cross-coupled NAND latches by removing everything that is not on a loop | Design-rule warnings only; no clock search, no simulation order. Same reading limits |
+| Maurer, tech report da14_91 (1991, search summary only) | Cycles cut at the flop's D input, the flop runs after the clock logic | Flops are known parts, not gates |
+| Digital-Logic-Sim (Sebastian Lague, 4.8k stars), issue 164 (2023) | "Behavior of circuit depends on order of gate placement". Its current code sorts gates by readiness and picks a random gate inside loops. Issue 466 (NAND counter glitches) is still open | No order for loops |
+| Boolflow (dev.to, 2026-10-18) | "the order of the file decides the answer" on an SR latch; fixed by all gates looking first | More passes; no order |
+| arXiv 2608.30954 (2026), openMSP430 in VCS | A latch + AND clock gate passes RTL simulation and fails at gate level: an ungated register loses the race with a gated one | A hold problem of the circuit itself (also fails with real delays). Shows the pattern exists in real CPUs, not that a simulator is wrong |
+
+**Second search the same evening: is "latch gates sorted by distance from the clock" known?** Ten web searches, the texts below, Maurer's chapter and LECSIM.
+
+| Source | What it says | Difference from ours |
+|---|---|---|
+| US 7,080,365 (Sun), levelization section now read word for word; claims not | Clock logic gets levels from the source clock ("level 0"). Then: "All sequential logic components (e.g., flip-flops) are added to the end of the sorted component in an arbitrary order" | **The key difference.** Only the clock logic is sorted, not the storage. A loop of gates "ends or stalls the compilation process" |
+| **US 5,392,227** (Logic Modeling, filed 1992, expired) | Describes our failure: a buffer evaluated before a flip-flop makes another flip-flop "miss delayed clock signal 170". Fix: the logic that makes a clock, flip-flops included, is levelized and evaluated before the flip-flops it drives | Flops are known parts. SR latches of NAND gates get an extra storage element ("leveler") "anywhere within a feedback loop" and repeated evaluation, not an order |
+| Maurer, "Levelized Simulation", chapter 2 | In a loop, "an unlevelized gate is chosen arbitrarily"; repeat until the feedback nets stop changing. Says this is "not suitable for the simulation of asynchronous circuits in all cases" | No clock, cut place arbitrary |
+| US 10,423,740 (Synopsys, filed 2009, active) | Sample the values before the clock changes and use the samples in the latches | No order; known storage elements |
+| US 6,009,256 (Axis/Cadence, 1997), read in part | The clock enable reaches the registers before the data | Hardware emulation; no sorting found in the part read |
+| Verilator internals, read in part | Dependency order, loops cut and repeated | No order by clock distance found |
+| cpu-lego issue 44 (2026-10-05), a plan | Finds latches and flops in gate loops by proof; clock inputs are marked by the user, as here | Turns them into flop elements; evaluation order left to another issue |
+| Unit-delay simulation (standard practice) | One equal delay per gate removes these races | Distance from the clock is the arrival time of the clock edge in that model, so our order is a fixed, one-pass form of a known idea |
+
+Not found: storage gates themselves sorted by distance from the clock, or a test of such an order over many gate-built flops. This is not proof that nobody did it. Not read: Sun's claims, COSMOS, HSS, SSIM.
+
+**Ravel-XL** (Riepe, Marques-Silva, Sakallah, Brown, TVLSI 4(1), 1996; relevant parts read 2026-12-30). **Closest on ordering storage:** the code for each latch or flop, with the logic in front of it, is placed in an order that follows the clock phases, sorted by the time of their latching edges (p. 117). Differences from ours: latches and flops are ready-made parts ("synchronizers"), the user gives the full clock schedule, the order is by phase and not by distance inside one clock, gated clocks are not supported, and it says circuits with asynchronous feedback "cannot be levelized" (p. 114; it cites LECSIM for repeating until stable). So **do not claim that ordering latches by the clock is new**; the part not found is doing it for the gates inside latches built from plain gates.
+
+**Safe wording:** "Evaluating clock logic first is known. We extend the order to the gates inside latches built from plain gates, sorted by distance from the clock, and measure it."
+
+"Clock logic before data logic" is therefore **not new**. Not found: an order for flops built from plain gates with their loops, checked over many flop designs.
+
 **New as far as we found:** the comparison over 17 flop designs, the exact order condition for the 7474 pair, the fixes that fail and on which design, and the same circuits with only their lines reordered in Verilator.
 
 **To do before submission:** read US 5,805,859, and add BibTeX entries for DigiSim, the vlang paper and Eichelberger.

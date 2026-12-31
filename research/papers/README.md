@@ -28,6 +28,7 @@ What each paper means for our claims: `../Related_Works.md`, section 0.
 | `1998-patent-5784593-process-levelization.pdf` | Breaking loops, repeating with a limit | Relevant parts |
 | `2001-patent-6223141-levelized-netlist.pdf` | Levelized netlist simulation | Skimmed |
 | `2006-patent-7076416-design-nodes.pdf` | Clock logic first in the order | Relevant parts |
+| `1996-riepe-ravel-xl.pdf` | Ravel-XL (TVLSI 1996): latches ordered by clock phase, as ready-made parts | Relevant parts (ordering, latches, feedback, limits) |
 
 The patent PDFs are scans without text. Google Patents has the text.
 

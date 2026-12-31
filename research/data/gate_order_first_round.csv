@@ -1,0 +1,9 @@
+name,failed_types_of_570
+today,100
+latch cut,113
+clock distance,25
+plain BFS,34
+topological BFS,40
+"latches first, then DFS",28
+whole group (SCC),29
+new (shortest loops first),7

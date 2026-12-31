@@ -578,12 +578,13 @@ Shift registers, counters and counters with an AND-gated clock, 2-8 bits, known 
 
 * "Latch cut" = latch pairs first, clock readers first inside that block. The last column was run with 600 circuits per cell.
 * **Why this project's flops are safe here:** their clock inverter is in no loop, so the sort places it before every latch gate. A 7474 has its clock gates inside the loops, where the sort has no fixed order for them. They still fail in self-clearing counters (10.3, 10.4) and when a gated clock domain takes data from an ungated one (21.7), which these small circuits do not contain.
-* **74112 and pulsed latch** work by gate delay. A sweep has no delays, so no order can help.
+* **74112 and pulsed latch** work by gate delay, so the orders in this table all fail. *Corrected 2026-12-28:* an order by distance from the clock does get them right (section 22).
 * **The bare mux latch** is a faulty circuit (static hazard), not an engine fault. Timed mode gives the right answer there.
 * **Clock last makes it worse** on 7474 shift registers (46% wrong). Clock first gives 0 there, but leaves about 9% on gated clocks.
 * Section 10.3 shows 0 for today's sweep on 7474 shift registers. That test did not vary where the inputs are stored. **Always shuffle the inputs too.**
 
 ### 21.3 `propagate()` and timed mode
+* *Limit found 2026-12-28:* `propagate()` is wrong when a gated clock passes many gates and the data few (23.3). The circuits here have short clock paths.
 * The working flop variants: 52,200 of 52,200 right in each. 41 older circuit types (gated, divided, ripple, self-clearing): 162,594 of 162,594 in each.
 * Control: with one wrong gate put in on purpose, the same check caught it in 381-382 of 400 circuits.
 * Known limits: data that changes in the same step as the clock gives an order-dependent answer in `propagate()`; the AND + NOT latches and the 74112 can oscillate at power-up without a clear pin; the 74112 needs its slow gates.
@@ -627,12 +628,512 @@ Same gate-level flops, Icarus 13.0 and Verilator 5.054. Four fixed circuits per 
 | Sweep, not optimized | 690 | 0 |
 | Timed mode | 765 | 0 |
 
-* **Sweep** fails in 4 designs: register file with gated clocks, the SoC (gated clocks), AND-gated clock, and a counter whose clear is held by a latch (the only one that also fails with ICs). In the gated ones, an ungated flop's new Q reaches a gated flop before the gated clock does (inferred from which registers fail, not traced).
+* **Sweep** fails in 4 designs: register file with gated clocks, the SoC (gated clocks), AND-gated clock, and a counter whose clear is held by a latch (the only one that also fails with ICs). In the gated ones, an ungated flop's new Q reaches a gated flop before the gated clock does.
+  * **Traced 2026-12-28:** the first wrong clock edge of 1,819 gated-clock failures was replayed gate by gate. All replays end in the engine's exact state, and in all of them the new data changed the gated flop's master latch before its clock inverter closed the input doors. The same edge done in waves is right every time: the doors close at wave 2.
+  * Why: the scan visits the clock's AND gate late in the order (example: data path at positions 19 to 94, AND gate at 98, the flop's clock inverter at 105).
+  * **Held clear (3,871 failures replayed, all equal to the engine; 1,868 examined in detail):** the clear is released while the master latch's news "I am now 0" still waits as a backward wire. The output door sees the old 1, so bit 0 gives a pulse. In waves bit 0 never moves.
 * **Latch cut: 0 wrong of 5,686** on the same 17 designs (scratch engine; today's sweep 235, clock stored last 277).
-* **Timed mode** fails only on the three gated designs, as loose gates. These are hold violations in the circuit: the gated clock arrives late. With 4 buffers in the data path it is 0 of 2,218. The buffers do not help the sweep (448).
+* **Timed mode** fails only on the three gated designs, as loose gates. These are hold violations in the circuit: the gated clock arrives late (one AND gate drives 3 gates in each flop, so the clock reaches the flop's inverter after about 300-350 ps, while the new data is decided after 54-205 ps; so in all 9,961 traced failures). With 4 buffers in the data path it is 0 of 2,218. The buffers do not help the sweep (448).
 * **Two self-clearing clock designs are not sound:** the clear is decoded while the bits are still changing. Icarus is wrong on them as well (zero delay 117 of 193 and 147 of 194), and so is `propagate()` (about half and two thirds). Earlier self-clearing counters passed because they were built differently.
 * Speed against `propagate()`: sweep 0.72x (loose gates) and 0.74x (ICs), timed 0.30x, 19 small designs.
 * Control: a wrong gate put in on purpose was caught in 89% of runs. The rest was not examined (some changes do not alter any register).
 * Limits: at most 2,700 gates, inputs change only while the clock is low.
 
 Files (local): `scratch/2026-12-27-realistic/`, `scratch/2026-12-27-latch-place/`, `-flop-styles/`, `-propagate-timed/`, `-repo-circuits/`.
+
+## 22. Worked example, more latch types, and the clock-distance order (2026-12-28)
+
+### 22.1 One clock edge, four orders
+26 gates, this project's `DFFSR_gate`: flop A (on `clk`) feeds flop B. B's clock is `clk AND enable`, the enable held by a latch (a standard clock gate). Before the edge A = 1, B = 0, d = 0. After it, A must be 0 and B must be 1 (A's old value).
+
+* **The two messages that race:** "close B's input doors" (clk, AND gate, B's clock inverter) and "A is now 0" (clk, A's output door, A's other side, A's Q).
+
+| Method | Close B's doors | A's new 0 leaves A | B |
+|---|---|---|---|
+| Waves (`propagate()`) | wave 2 | wave 3 | 1, right |
+| Today's sweep | AND gate at position 23, inverter at 25 | position 21, enters B's doors before that | **0, wrong** |
+| Latch cut | AND gate 13, inverter 18, in the scan | A's news goes backward (8) and waits for the waves | 1, right |
+| Clock distance | AND gate 8, inverter 17 | position 15, but reaches B's data gates only at 23 and 29 | 1, right |
+| Verilator 5.054, its own order | AND gate and inverter before A's Q | after them | 1, right |
+
+* Today's order is wrong in 49 of 600 random gate orders, the others in 0. Icarus: 0 of 12. Verilator: 0 of 84 line orders.
+* **Why today's order puts the AND gate late:** the enable comes from a latch, so the AND gate is only released after the loops. With the enable straight from an input, nothing fails.
+* **Rule:** in a sweep, the gates that close a door must stand before the gates that bring the new data.
+
+### 22.2 The clock-distance order
+Count the gates from the clock input to every gate (shortest way). Put the clock gates and the latch gates (on a loop of at most 4 gates) in front, nearest to the clock first. The rest keeps today's order. This copies the order in which waves reach the gates. It needs to know which inputs are clocks.
+
+How it is built (`dist.py`):
+1. Breadth-first search (BFS) from the clock pins along the wires. The first visit gives a gate its distance; later visits are ignored, so loops are no problem.
+2. Pick the front gates: latch gates (a walk back along the inputs returns to the gate within 4 steps) and clock gates (reached from the clock without passing a latch gate).
+3. Sort the front gates by distance, nearest first. All other gates follow in today's order.
+
+It is a static BFS: done once, before simulation, and it only decides where gates are stored. `propagate()` works in similar waves, but while running and only through gates that change.
+
+| Test set | `propagate()` | Today | Latch cut | Clock distance |
+|---|---|---|---|---|
+| 7474 family with clear | 0 | 5-23% | 0 | 0 |
+| 7474 family, gated flop fed by an ungated one | 0 | up to 51% | **19-24%** | 0 |
+| Earle, mux + cover | 0 | 0 | up to 29% | 0 |
+| Transmission-gate style (74HC74 drawn with gates) | 0 | 0 | **up to 70%** | 0 |
+| 74112, pulsed NAND latch | 0 | 100% | 100% | **0** |
+| Pulsed Earle latch | 0 | 100% | 100% | 0 without clear, 48-88% with |
+| Other new designs (NOR Earle, C-element, AND-OR, mixed pairs, triple redundant, two flops + C-element, enable mux, clock buffered inside) | 0 | 0, except those built on the 7474 | 0, except as above | 0 |
+| Latch memories, Muller pipeline, arbiter | 0 | 0 | 0 | 0 |
+| 17 sound realistic designs (21.7) | 0 | wrong on 3 | 0 | 0 |
+| **41 older types, 57,626 circuits** | 0 | 4,266 wrong | 0 (earlier runs) | **726 wrong** |
+| 57 real circuits, against `propagate()` | | 0 differ | 0 differ (1 with clock last: wb_dma) | 0 differ |
+
+* **It fails only on self-clearing counters** (5% to 43% in 3 types) **and the pulsed Earle latch with clear.** Cause not traced. The clear is a second race that does not start at the clock pin, which is a possible reason.
+* Latches with inverters in the loop and no clear pin oscillate at power-up (9 of 10) in `propagate()` and in this order, not in today's.
+* Speed on the 57 real circuits against today's sweep: 1.11x (over 50k gates 1.33x, lowest 0.87x). Latch cut 1.03x, latch cut with the clock last 1.28x, `propagate()` 1.22x.
+* An earlier order by first arrival from **all** inputs (2026-12-26) was wrong on some circuits and slower. This one counts from the clock only. Whether it is new was not checked in the literature.
+
+**Scrambled gate list.** To check that the result does not come from how the test circuits were built, every stored gate, inputs included, was moved to a random place before `optimize()` ran (wiring unchanged). Fresh circuits; wrong answers:
+
+| Test set | Circuits | `propagate()` | Scrambled, no `optimize()` | Today | Latch cut | Clock distance |
+|---|---|---|---|---|---|---|
+| New designs | 63,499 | 0 | 3,857 | 4,008 | 5,979 | 1,679 (all pulsed Earle with clear) |
+| Older designs | 64,182 | 0 | 4,205 | 6,259 | 8,844 | 0 |
+| 41 older types | 36,372 | 0 | not run | 2,687 | 0 | 436 (all self-clearing counters) |
+| 17 sound realistic designs | 4,395 | 0 | not run | 129 | 0 | 0 |
+
+The weak spots are the same as without scrambling. Of the 57 real circuits, scrambled twice each, 56 match `propagate()` on every gate. wb_dma differs in both scrambles with every sweep order, today's included; it has 60 unconnected inputs and `propagate()` itself depends on gate order there. Speed after scrambling was not measured.
+
+### 22.3 Which method for which circuit
+| Circuit | Safe choice |
+|---|---|
+| Anything, answers matter | `propagate()` |
+| Flops of any tested design, normal or gated clocks | clock distance (scratch only) |
+| Counters that clear themselves | latch cut, or `propagate()` |
+| Circuits that are themselves races | none; timed mode shows what real delays would do |
+
+### 22.4 Failed categories after scrambling
+128 categories, 45 with a failure in at least one method. A category fails if one circuit in it gives a wrong answer. Failed: `propagate()` 0, original `optimize()` 35, latch cut 19, clock distance 4. Percentages are wrong circuits (test runs for the realistic designs) in that category. The other 83 categories are right with all methods, among them all 7 latch memory, Muller pipeline and arbiter circuits.
+
+| # | Group | Category | Original `optimize()` | Latch cut | Clock distance |
+|---|---|---|---|---|---|
+| 1 | Flip-flop | 7474, 6 NAND + clear | **22%** | **18%**† | ok |
+| 2 | Flip-flop | Earle latch pair + clear | ok | **22%** | ok |
+| 3 | Flip-flop | mux latch pair, covered + clear | ok | **22%** | ok |
+| 4 | Flip-flop | transmission-gate style (74HC74) + clear | ok | **49%** | ok |
+| 5 | Flip-flop | triple redundant, 7474 + clear | **5%** | **14%**† | ok |
+| 6 | Flip-flop | 7474, enable mux + clear | **14%** | **17%**† | ok |
+| 7 | Flip-flop | 7474, clock buffered inside + clear | **21%** | ok | ok |
+| 8 | Flip-flop | pulsed Earle latch + clear | **100%** | **100%** | **68%** |
+| 9 | Flip-flop | 7474, 6 NAND | ok | **19%**† | ok |
+| 10 | Flip-flop | JK 74109 (7474 core) | ok | **18%**† | ok |
+| 11 | Flip-flop | 7474 drawn with AND+NOT | **22%** | ok | ok |
+| 12 | Flip-flop | Earle latch pair | ok | **20%** | ok |
+| 13 | Flip-flop | mux latch pair, covered | ok | **19%** | ok |
+| 14 | Flip-flop | JK 74112 (slow NANDs) | **100%** | **100%** | ok |
+| 15 | Flip-flop | pulsed latch (edge detector) | **100%** | **100%** | ok |
+| 16 | Flip-flop | JK 74109 (7474 core) + clear | **15%** | **18%**† | ok |
+| 17 | Flip-flop | pulsed latch (edge detector) + clear | **100%** | **100%** | ok |
+| 18 | Flip-flop | transmission-gate style (74HC74) | ok | **51%** | ok |
+| 19 | Flip-flop | triple redundant, 7474 | ok | **15%**† | ok |
+| 20 | Flip-flop | 7474, enable mux | ok | **17%**† | ok |
+| 21 | Flip-flop | pulsed Earle latch | **100%** | **100%** | ok |
+| 22 | Older type | own flop, self-clearing counter | **11%** | ok | **3%** |
+| 23 | Older type | 7474, AND-gated clock | **18%** | ok | ok |
+| 24 | Older type | 7474, divided clock | **4%** | ok | ok |
+| 25 | Older type | 7474, long shift | **50%** | ok | ok |
+| 26 | Older type | 7474, self-clearing, direct clock | **9%** | ok | ok |
+| 27 | Older type | 7474, 3-gate latch loops, shift | **39%** | ok | ok |
+| 28 | Older type | 7474, 3-gate latch loops, random logic | **14%** | ok | ok |
+| 29 | Older type | 7474, 3-gate latch loops, latch-gated clock | **6%** | ok | ok |
+| 30 | Older type | 7474, 3-gate latch loops, self-clearing | **4%** | ok | ok |
+| 31 | Older type | 7474, 4-gate latch loops, shift | **35%** | ok | ok |
+| 32 | Older type | 7474, 4-gate latch loops, random logic | **10%** | ok | ok |
+| 33 | Older type | 7474, 4-gate latch loops, latch-gated clock | **5%** | ok | ok |
+| 34 | Older type | 7474, 4-gate latch loops, self-clearing | **4%** | ok | **42%** |
+| 35 | Older type | own flop, self-clearing, direct clock | **12%** | ok | **3%** |
+| 36 | Older type | own flop, 3-gate latch loops, self-clearing | **9%** | ok | ok |
+| 37 | Older type | own flop, 4-gate latch loops, self-clearing | **9%** | ok | ok |
+| 38 | Older type | 7474, shift register | **35%** | ok | ok |
+| 39 | Older type | 7474, one clock, random logic | **14%** | ok | ok |
+| 40 | Older type | 7474, latch-gated clock | **6%** | ok | ok |
+| 41 | Older type | 7474, self-clearing counter | **9%** | ok | ok |
+| 42 | Realistic | SoC: CPU+FIFO+UART+timer | **9%** | ok | ok |
+| 43 | Realistic | register file, gated clocks | **25%** | ok | ok |
+| 44 | Realistic | AND-gated clock | **<1%** | ok | ok |
+| 45 | Realistic | mod-N counter, held clear | **15%** | ok | ok |
+
+† Only when a gated flop takes data from an ungated one.
+
+A flop with and without clear counts as two categories. Six flop designs that were in two test sets are counted once. Not counted: three latch designs that oscillate at power-up and two self-clearing clock designs that are races (`propagate()` fails on them too), the JK gated-from-ungated rows (faulty test), and the 57 real circuits, where only wb_dma differs, with every sweep order.
+
+### 22.5 Plain BFS from the clock over every gate
+Idea: keep today's sort, no latch cut, then run a BFS from the clock and store the gates it reaches in BFS order. Same 128 categories, fresh circuits (160,703), gate list scrambled first. Speed: 57 real circuits, not scrambled, against today's sweep.
+
+| Order | Failed categories | Speed | Speed over 50k gates | Lowest |
+|---|---|---|---|---|
+| `propagate()` | 0 | 1.22x | 1.25x | 0.87x |
+| Today | 35 | 1.00x | 1.00x | 1.00x |
+| Clock distance (latches + clock gates) | **4** | 1.13x | 1.33x | 0.86x |
+| Plain BFS, stored first | 8 | 1.12x | 1.31x | 0.90x |
+| Plain BFS, stored last | 8 | 1.07x | 1.24x | 0.89x |
+| BFS that waits for inputs (topological) | 11 | 1.04x | 1.10x | 0.77x |
+| BFS that stops at latches (clock gates only) | 28 | 1.15x | 1.31x | 0.99x |
+
+* Plain BFS fails on: pulsed Earle latch with and without clear, five of the eight self-clearing counters, and the counter with a held clear.
+* The BFS takes 93% of the gates (median, 53-99%), so little of the topological sort is left.
+* Topology makes it worse: the 74112 and the pulsed latches fail again.
+* The latch gates must be in front too: with clock gates only, most 7474 categories fail again.
+* Real circuits: only wb_dma differs from `propagate()`, with every order.
+
+### 22.6 DFS sort first, then BFS from the clock
+Section 22.5 let the BFS re-sort 93% of the gates. Here the DFS sort keeps its gates and the clock's BFS comes after it. Same 128 categories, scrambled gate list, 106,049 circuits; speed on the 57 real circuits, not scrambled, against today's sweep.
+
+| Order | Failed categories | Speed | Speed over 50k gates | Lowest |
+|---|---|---|---|---|
+| `propagate()` | 0 | 1.21x | 1.18x | 0.86x |
+| Today | 34 | 1.00x | 1.00x | 1.00x |
+| **Clean DFS of the ordinary gates, then BFS over latch + clock gates** | **3** | **1.24x** | **1.48x** | **1.00x** |
+| Today's DFS for the ordinary gates, then BFS over latch + clock gates | 3 | 1.20x | 1.46x | 1.01x |
+| Clock distance (22.2: latch + clock gates in front) | 4 | 1.14x | 1.32x | 0.91x |
+| BFS over latch + clock gates, then clean DFS | 5 | 1.13x | 1.34x | 0.88x |
+| DFS with the clock held back, then plain BFS over what is left | 8 | 1.05x | 1.27x | 0.90x |
+| Same, topological BFS, loops cut at the nearest gate | 11 | 1.01x | 1.07x | 0.81x |
+| Same, topological BFS, loops handled as today | 11 | 1.09x | 1.26x | 0.85x |
+| DFS through the loops too, then BFS over what is left | 55 | 1.14x | 1.14x | 0.96x |
+
+* **The best order:** (1) inputs; (2) all gates that are not latch or clock gates, in DFS topological order, latch outputs counted as inputs; (3) latch gates (on a loop of at most 4 gates) and clock gates, by BFS distance from the clock.
+* Repeated alone on 364,582 fresh circuits: the same 3 categories fail, all self-clearing counters (own flop 4.1%, own flop with direct clock 4.2%, 7474 with 4-gate latch loops 39.4%). Today fails 35 there. It also gets the pulsed Earle latch with clear right, which 22.2 does not.
+* Likely reason (not traced): new flop outputs feed ordinary gates that are stored earlier, so that news goes backward and waits until the scan is over. By then the doors are closed.
+* With the clock held back, the DFS can place only 7% of the gates (median), because almost everything depends on a flop. That is why the literal two-step version equals 22.5.
+* If the DFS walks through the loops, it places latch gates before the clock is seen, and most designs fail.
+* Real circuits: only wb_dma differs from `propagate()`, with every sweep order.
+* Not done: the reason for the self-clearing counters, a C++ version (the order is made in Python), its cost in `optimize()`, a literature check. It needs to know the clock pins.
+
+### 22.6b Finding the latch gates without a limit of 4
+The order of 22.6 called a gate a latch gate when it was on a loop of at most 4 gates. The 4 was arbitrary (author's objection), and it fails: with buffers put on every wire inside the latch loops, a limit works only while the loops are shorter than it.
+
+**Shortest loops first:** take all gates on 2-gate loops, remove them, then 3-gate loops, and so on, until no loop is left. No limit is needed. A loop through ordinary logic and a flop disappears as soon as the flop's own latch gates are removed.
+
+| Latch gates are | Zoo, 281 types | Long loops (0-6 buffers per wire), 146 types | Other circuits, 41 types | Share of the gates, 58 real circuits (median) |
+|---|---|---|---|---|
+| Today's order, no search | 47 fail | 14 | 20 | |
+| On a loop of up to 2 gates | 0 | 3 | 2 | 12% |
+| Up to 4 | 0 | 3 | 3 | 12% |
+| Up to 6 | 0 | 2 | 10 | 12% |
+| Up to 10 | 0 | 0 | 10 | 24% on the smaller ones (12% there for the shortest-first search) |
+| Up to 20 | 4 | 0 | 9 | |
+| Whole group (every gate on any loop, SCC) | 4 | 0 | 9 | 68%, up to 90% |
+| **Shortest first, no limit** | **0** | **0** | **1** | 12% |
+
+* Circuits: 141,740, 91,769 (10,409 left out because `propagate()` is wrong there) and 48,786, all scrambled. The one type that fails is the self-clearing counter of 7474 flops with buffers in their loops (43%); the two `DFFSR_gate` ones that failed with the limit of 4 are right now.
+* The whole group is too big because state machines feed their flops back into their own logic, so logic and flops become one group.
+* On the 58 real circuits shortest-first picks exactly the gates of the limit of 2 or 4 (every flop there is built from 2-gate loops), so the order and the speeds of 22.6 stay. Python time 1.1 s on b19 (356,350 gates), against 1.8 s with the limit of 4.
+* Weak spot: a latch loop that is longer than a feedback loop through the same flop. Ordinary gates of that feedback loop can then count as latch gates. No failure seen from it so far.
+* **From the back edges (author's idea).** Every loop has at least one back edge (a wire whose source is stored after its reader) in any gate order, so only the back edges need following: from the reader forward to the source, shortest loops first. It gives exactly the same latch gates as the full search in 218,262 small tests (263 circuit types, scrambled and as built, loops of up to 28 gates) and on all 58 real circuits, in file order and in today's order. In today's order a median of 7% of the wires are back edges. Python time over the 58 circuits: 5.2 s for the full search, 0.6 s from the back edges; b19 1.14 s against 0.06 s. No simulation is needed, only a comparison of positions.
+* Files (local): `scratch/2026-12-28-latch-find/`.
+
+### 22.6c All orders on all circuits (2026-12-28)
+"New" is the whole pipeline: back edges, shortest loops first, DFS of the ordinary gates, then BFS from the clock over latch and clock gates. The random state machines were written after the order was fixed: 3 to 9 flops, one or mixed designs, random logic, with one clock, a gated clock or a clock divided by a flop. All gate lists are scrambled. A circuit counts only if `propagate()` is right on it. Numbers are failed types (one wrong circuit is enough).
+
+| Collection | Types | Circuits | Today | Latch cut | Clock distance | Plain BFS | Topological BFS | Latches first, then DFS | Whole group (SCC) | **New** |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Flop collection | 281 | 99,554 | 47 | 54 | 4 | 8 | 19 | 8 | 4 | **0** |
+| Long latch loops | 160 | 28,593 | 14 | 44 | 3 | 5 | 0 | 3 | 0 | **0** |
+| Older circuit types | 41 | 20,588 | 20 | 0 | 3 | 5 | 5 | 3 | 9 | **1** |
+| Realistic designs | 19 | 1,844 | 6 | 2 | 2 | 3 | 3 | 1 | 3 | **1** |
+| Random state machines (new) | 12 | 120,680 | 12 | 12 | 12 | 12 | 12 | 12 | 12 | **4** |
+| Real circuits, 2 scrambles | 57 | 114 | 1 | 1 | 1 | 1 | 1 | 1 | 1 | **1** |
+| **Total** | **570** | **271,373** | **100** | **113** | **25** | **34** | **40** | **28** | **29** | **7** |
+
+Where the new order fails:
+
+| Type | Wrong circuits |
+|---|---|
+| Clock divided by a flop, long latch loops (one design / mixed) | 2.4% / 2.3% |
+| Clock divided by a flop, mixed designs | 0.11% |
+| Gated clock, mixed designs, long loops | 0.02% (2 of 9,466) |
+| Self-clearing counter, 7474 with buffers in its loops | 40% |
+| Digital clock, self-clearing | 28 of the 41 where `propagate()` is right (it fails on the other 64) |
+| wb_dma | differs with every order (60 unconnected inputs) |
+
+* **It does not work on every circuit.** With one clock that comes from an input, no failure was found. The weak spots are clocks and clears that are made by flops inside the circuit.
+* The failures come from the order, not from finding the latches: of 3,274 failing state machines, 3,132 stay wrong when the order is told the true latch gates. The search does miss some gates of a flop (202,592 of 257,670 there): once a short loop is taken out, a gate that was only on a longer loop of the same latch counts as ordinary. Not traced further.
+* `propagate()` was wrong on 5,095 of the state machines, 3,636 of the long-loop circuits and 153 runs of the two self-clearing realistic designs. These are left out.
+* **Where `propagate()` failed**, 380,625 state machines of one flop design (`pf.txt`): only three designs. Pulsed latch with a long loop (47-59%): timed mode is wrong too, the pulse is too short for the latch. Bare mux latch, with a long loop (52-56%) or a divided clock (21%), and the 74HC74 style with a divided clock (15-24%): timed mode is right, so equal delays per wave are the cause. All other designs, among them `DFF_gate`-type flops and the 7474: 0 failures. The eight older self-clearing types are right in all 4,017 runs; the two self-clearing clocks of the realistic designs fail in 153 of 210.
+* **The two self-clearing clocks are a race in the design, not a simulator bug** (author's guess, checked). Icarus, share of wrong runs: ripple clock (363 runs) 80% without delays, 100% with equal delays, 67% with gate delays of 9 to 11, 61% with 5 to 15; digital clock (538 runs) 56%, 100%, 49%, 41%. Darion's timed mode: 3.1% and 0%. Controls in Icarus with the same four settings: stopwatch with divided clocks and ripple prescaler 0 wrong, mod-N counter with a held clear 0 wrong except 7% with delays of 5 to 15. Holding the clear in a latch until the next clock edge is the repair.
+* **Plain ripple counters:** today's order, clock distance and the new order are right in every run; the whole group (SCC) fails 100% on those with `DFFSR_gate` flops.
+* Files (local): `scratch/2026-12-28-all-orders/`.
+
+### 22.6d The order without being told the clock (2026-12-28)
+The clock is now found from the latches of 22.6b. For each latch group and each net near it: set only that net to 0 or 1 and leave everything else unknown. If the latch still keeps both a 0 and a 1, that net closes the latch, so it is a control net. A net that several latches read directly (clear, set) counts as inactive. For each latch the net that closes the most latches is taken; a pulse or a buffer is traced back to the net it comes from; a control net that is driven by another one is not a starting point. The distance BFS then starts at these nets.
+
+**Designs written for this test** (`designs.py`, 39: 21 student circuits, 15 from industry, 3 faulty), random sizes and flop designs, shuffled gate lists. Expected values come from a separate flop-level model. The toggle made of one D latch has no stable answer and gives no test circuits. 69,133 circuits of the other 38:
+
+| | Today | Latch cut | Latches as stored | Distance from all inputs | Clock given | **Clock found** |
+|---|---|---|---|---|---|---|
+| Of 36 sound designs, with at least one wrong circuit | 33 | 33 | 32 | 32 | 0 | **0** |
+
+* Reference check on 18,220 further circuits: `propagate()`, timed mode and Icarus with equal delays, 9-11 and 7-13 all give the expected values for 17,713. The clock-free order is right on every one of those. It is wrong on 187 circuits, all of the self-clearing decade counter and the phase detector, and none of them is sound. One wrong gate on purpose is caught in 90%.
+* Real circuits, 57, shuffled: equal to `propagate()` except wb_dma, as with every order.
+* Older collections, 105,579 circuits, 513 types, failed types: today 96, latch cut 109, clock given 7, clock found 11.
+
+**Where it still fails on sound circuits:** random state machines, 216 of 73,287 (0.3%; 156 with the clock given): 173 with a clock divided by a flop and long latch loops, 26 gated clock with long loops, 9 one clock with long loops, 8 divided clock with normal loops. Also the self-clearing counter of 7474 flops with buffers in their loops (4%), and the JK 74112 behind a gated clock (all; it was right in the version before the last change, and this flop needs slow gates to work at all).
+
+**Does it find the real clock?** (`names.py`, 58 real circuits; the input names were only read afterwards.) In 57 it finds exactly the inputs that are named as clocks. In ss_pcm it finds `clk` but not `pcm_clk_i`, which closes no latch there. A control net was found for all 115,742 latches. Python time 4.3 s on vga_lcd (443,630 gates), 2.6 s on b19. These circuits all use one flop design; in the flop collection nothing was found for one latch each of the BISER flop and the 7474 with a buffered clock, nor for the Muller pipeline and the arbiter, which have no clock.
+
+**The test for the clock is not new:** US 6,848,090 (Cadence, 2001) uses the same hold test to recognise latches (`Related_Works.md` 0.8). Not found so far: using it to order the gates of a simulator. To read: Blaauw et al., "Automatic classification of node types in switch-level descriptions"; Bryant, ICCAD 1991.
+
+**Simpler: just walk back to the inputs?** (User's idea, `walk/`.) From every latch, walk back until a gate without inputs, then start from the input that most latches lead back to.
+
+| Wrong circuits | Today | No clock | Walk back | Clock given | Clock found (hold test) |
+|---|---|---|---|---|---|
+| 36 sound designs, 20,936 circuits | 3.16% (33 designs) | 1.22% (32) | 0.38% (10) | 0 | **0** |
+| Random state machines, 45,801 (some not sound) | 10.21% | 8.80% | 6.15% | 0.38% | **0.64%** |
+
+Walking back reaches every input a latch depends on, so also reset, enable and data. In 95 of 216 sample circuits several inputs tied. It also stops at a latch when a flop makes the clock. So it finds the candidates; the hold test picks among them. On the 36 designs `propagate()` itself differs from the expected values in 0.13% (3 designs). The failures of the walk were not traced one by one.
+
+**Correction (2026-12-28): one of the 36 "sound" designs was not sound.** The FIFO with latch memory changes the write data on the same edge that closes the memory latch (a hold race), and its outputs were never compared, because the generator skipped them. With the outputs compared, 100 circuits: wrong in `propagate()` 61, timed mode 9, the new order 71, Icarus 66-72 depending on delays; Digital stops on 87. With the write data held 6 buffers longer: 0 wrong in all of them, today's sweep 19. The faulty version is now in the faulty group and the repaired one takes its place. So read "36 sound designs" above as 35 plus this one. Without the FIFO the walk-back table is: today 3.19% (32 of 35 designs), no clock 1.23% (31), walk back 0.39% (10), clock given and hold test 0, `propagate()` 0.14% (3), 20,354 circuits. The 17,713 "sound" circuits above were not recounted.
+
+**Digital 0.31 on the same designs** (`digital/`; its own engine and power-up without the window, buffers as its one-step Delay part). 36 designs, FIFO repaired, 6,084 circuits:
+
+| | Digital | `propagate()` | Today's sweep | New order, clock found |
+|---|---|---|---|---|
+| Wrong answer | 0 | 3 (0.05%) | 194 (3.19%) | 0 |
+| Stops, "seems to oscillate" | 11 (0.18%) | - | - | - |
+| Designs affected | 3 | 1 | 33 | 0 |
+
+* With an earlier run (35 designs, 13,245 circuits) Digital stopped on 37 of 19,329 circuits. In all 37 Icarus also gives a wrong answer for at least one set of delays: the circuits have a real race.
+* The FIFO race was found because Digital stopped. A plain Python equal-delay simulator oscillates in the same rows. `propagate()` settles there without a warning, possibly on the wrong value. A warning for this case is missing in our engine.
+* On the self-clearing counter Digital also gives wrong answers (50 of 169, 86 stops).
+* Control: one flipped expected bit was reported in all 1,731 circuits that were right before.
+
+**Is a failure a real error, or would hardware be unsure too?** (`digital/hw.py`, `more.py`.) Each circuit that anything failed was run in Icarus as 8 "chips", every gate with its own random delay (9-11, 7-13, 5-15). Failures of `propagate()` and the new order where all 8 were right got 48 more. "Real error" = every chip gives the expected values and we do not.
+
+| Failures | `propagate()` | New order, clock found | Today's sweep |
+|---|---|---|---|
+| 40 designs (3 faulty ones and the faulty FIFO included), 5,452 circuits | 174 | 143 | 269 |
+| of these real errors | **0** | **0** | 169 (8 chips only) |
+| Random state machines, 4,824 circuits | 192 | 46 | 592 |
+| of these real errors | **2** | **11** | 358 (8 chips only) |
+
+* Today's sweep: of the 56 of its "certain" failures that were retested (not a random sample), 37 stayed real. So most of its failures are real errors, but the two numbers above are too high.
+* Digital never gave a wrong value on a circuit where all 8 chips agreed; it stopped on 48 of those. With 48 more chips each (`more_dig.py`), 42 turned out to be races and 6 stayed certain (2 the faulty FIFO, 4 state machines). `propagate()` fails 2 of those 6 as well and is right on the other 4. Digital in total: 584 failures (528 stops, 56 wrong values), 6 on certain circuits. Timed mode: 273 failures; 0 real errors on the designs, 23 on the state machines after the retest (62 before it). Not traced; our guess is that its delays per gate type differ more than the 5-15 of the chips.
+* About 7% of sampled circuits (70 of 996) are not certain. On most of those `propagate()` gives the expected value without a warning.
+* Limits: the chips are Icarus with random delays, not silicon: no wire delays, no metastability, delay ranges chosen by us. The 2 + 11 real errors were not traced.
+
+**Who notices a race?** (`digital/limit.py`, 5,273 fresh circuits, not chosen by failure: 4,885 certain, 388 where the 8 chips disagree or never give the expected answer.) "Noticed" = still switching at the wave limit.
+
+| | `propagate()` (limit 2V) | Timed (200,000 events) | All gates look first, then change (limit V+1) |
+|---|---|---|---|
+| Noticed, of 388 | 47 (12%) | 37 (10%) | **231 (60%)** |
+| Expected answer and no warning, of 388 | 208 | 293 | 123 |
+| Stops on a certain circuit, of 4,885 | 5 | 12 | 15 |
+
+* The third column is a plain Python simulator that works like Digital. V+1 was long enough: all 246 circuits that reached it were still switching after 20(V+1) waves, so none was a slow but settling circuit. Practical evidence, not a proof.
+* The limit works, but in `propagate()` it rarely has anything to catch: a racing latch settles there by gate order.
+* The 5 / 12 / 15 stops are on circuits certain with 8 chips only.
+
+**Speed with the clock found automatically** (`speed/`, 57 real circuits, engine copy with today's linear sweep, all orders timed in one process, best of 2 rounds x 5):
+
+| Against today's sweep | All 57 | Under 5k gates | 5-50k | Over 50k (8) | Lowest |
+|---|---|---|---|---|---|
+| **New order, clock found** | **1.22x** | 1.14x | 1.23x | **1.48x** | 1.02x |
+| New order, clock given | 1.22x | 1.13x | 1.24x | 1.49x | 1.02x |
+| `propagate()` | 1.23x | 1.19x | 1.28x | 1.25x | 0.87x |
+
+Against `propagate()` the new order is 0.99x on average and 1.19x over 50k gates. vga_lcd 1.58x, b18 1.80x over today. Computing the order: 3.4 s in Python for vga_lcd, today's sort 0.14 s in C++; no C++ version yet, so its real cost is unknown. Step 4 places 30% of the gates on average.
+
+**Loops that are not latches** (`loops/`, clock never given).
+* 34 families with known answers, 136,579 circuits. Loops without memory (end-around adder, shared blocks, arbiter, ring bus): 0 wrong, as today. 7474 types with extra gates inside the latch: 0 wrong where today has 12-57% (shift, random logic). Still wrong: self-clearing counters with inverters in the latch (GLS 16.2%, today 10.1%; 7474 3.1%, today 3.7%), the glitching memory ring (6.6%, same as today), and the MUX flop that clears itself (59.7%; `propagate()` 55.4%).
+* Real loop-free circuits with 1-20 wires fed back (1,244, loop groups up to 1,769 gates) and random ones (4,611): no answer missed that is certain for every timing. Answer depends on the stored order in 0.83% of steps (today 1.49%, `propagate()` 0.45%). Time 0.91 of today's.
+* Loop gates without a control net are all placed at the end in stored order; no better rule was tried.
+
+**Race check, first version** (`scratch/2026-12-28-race-check/`, stand-alone C++, not in the engine). Every input change is replayed from the same settled state; a warning when the replay never settles (limit V+1) or ends in another state. Truth: 8 Icarus chips on the outputs. 3,845 circuits, 258 of them racing:
+
+| Replay | Races caught | Warnings on the 3,587 circuits where all 8 chips agree | Time, normal run = 1 |
+|---|---|---|---|
+| Look first, then change | 72% | 0.4% | +1.25 |
+| The same + 4 random-delay chips | 80% | 1.9% | +11.6 |
+| The same + 16 chips | 89% | 4.7% | not measured |
+
+Some of those extra warnings may be real races that 8 chips missed or that stay inside the circuit (it compares every gate, the truth only the outputs). Times are for small circuits against my own simple simulator, not the engine. Checks start after reset. It also flags "latch register file with clock-gating cells", which has the same kind of tight hold as the FIFO and was counted as sound.
+
+**Is the clock needed at all?** (Question of the author; `trace/`.) For right answers almost never, for speed yes.
+Same order without a clock ("latches as stored": variables, ordinary gates by DFS, latch gates last, unsorted). One flop type at a time, all 36 designs (`sty.py`, 26,929 circuits, 76 left out because `propagate()` is wrong too):
+
+| Flop type | Today wrong | No clock | Clock found |
+|---|---|---|---|
+| 23 types | 636 circuits, 22 types | **0** | 0 |
+| Pulsed Earle latch | 1,028 of 1,122 | 1,001 of 1,122 | 0 |
+
+So the 1.22% and 32 designs reported above for "no clock" come from this one flop type. Reason (from the wiring, not traced): the pulse generator is made of ordinary gates; sorted, its AND sees both inputs already changed and the pulse never appears. Random state machines without pulsed latches, 31,882: no clock 0.25%, clock found 0.29%, clock given 0.31%, today 1.38%.
+
+| | Wrong, state machines without pulsed latches | Speed over today, 57 circuits | Over 50k | Handed to `propagate()` | Gates walked per change |
+|---|---|---|---|---|---|
+| Today | 1.38% | 1.00x | 1.00x | 21.0% | 0.86 of the circuit |
+| Latches last, no clock | **0.25%** | 1.03x (0.99x in a second run) | 1.06x (0.95x) | 21.2% | 0.83 |
+| Latches last, clock found | 0.29% | **1.19x** | **1.45x** | 21.2% | **0.40** |
+| Latches first, no clock | 5.99% | 1.03x | 1.00x | 24.1% | 0.72 |
+
+(Second timing of the same orders as above, therefore 1.19x instead of 1.22x.)
+* **Tracing back from the latches to sort them is worse than leaving them as stored:** state machines without pulsed latches 13.65% (inputs' side first) and 8.71% (far side first).
+* **The better order does not hand over less.** On the rising edge 33% in both, over 50k gates 9.5% in total. The gain is that the scan starts late and walks half as many gates.
+* **Quick guess** (inputs that feed the most latch gates, one pass): 1.05x, 1.20x over 50k, but 0.77% wrong on 34,864 state machines, against 0.22% without a clock and 0.24% with the clock found. A wrong guess does cost right answers.
+* Time to build the order for vga_lcd, Python: read 0.35 s, loops 0.11 s, clock 3.55 s, latches 0.18 s, rest 0.18 s. Finding the clock is three quarters of it; without it 1.0 s.
+
+Not done: proof, full literature check. Files (local): `scratch/2026-12-28-no-clock/`.
+
+### 22.6e The order in C++, clock marked by the user (2026-12-28)
+Decision of the author: the student marks the clock (input limit `INFINITE`, or a clock name), as they must mark inputs and outputs anyway. So the clock search of 22.6d is not needed. `Order.h` in a copy of `reactor/` (`scratch/2026-12-28-cpp-order/engine/`), called after today's DFS when `order_new` is on: loops from the back edges, clock from the mark (name only if nothing is marked), distances from the clock, then variables | ordinary gates by DFS | clock and latch gates, nearest the clock first.
+
+* **Same order as the tested Python version**, gate by gate: 58 of 58 real circuits (up to 443,630 gates) and 46,358 of 46,358 small ones.
+* **Right answers**, circuits where `propagate()` is right:
+
+| | Today | New, clock marked (either way) | New, nothing marked |
+|---|---|---|---|
+| 36 sound designs, 49,722 circuits | 1,838 wrong (3.7%) | **0** | 583 (1.2%; pulsed latches, see 22.6d) |
+| Random state machines, 47,957 | 4,715 (9.8%) | 186 (0.4%) | 4,101 (8.6%) |
+
+* **Speed**, 57 real circuits, this engine, every gate equal to `propagate()` at the end: 1.20x over today's sweep, 1.43x over 50k gates, lowest 1.01x; 0.99x of `propagate()`, 1.21x over 50k.
+* **Cost of `optimize()`:** 1.3x of today on average; vga_lcd 130 -> 154 ms, b19 146 -> 168 ms, s5378 0.3 -> 0.5 ms.
+* **Worst case:** the loop search is slow on one big tangle of loops that are not latches: 20,000 random gates with 1% random back wires 3.5 s (today 5 ms), 5,000 gates 0.12 s. No real circuit came near this; a limit is needed before it goes into `reactor/`.
+* Not tested here: macros and ICs (ICs: end of this section).
+
+**Simpler loop search** (idea of the author: only walk back along the source lists; `engine_simple/`). Gates that read each other are marked in one pass. Then the DFS runs again without them; if gates stay stuck, walk back from the source of every back edge between stuck gates until its reader is reached, and the path walked is the loop; the shortest ones are taken out, and again until nothing is stuck. Loop part 48 lines instead of 67, no Tarjan.
+* Same order as before on all 58 real circuits and 26,483 of 26,506 small ones (the 23 others: it marks one shortest path, the old version all of them).
+* Right answers: 0 wrong of 37,585 (sound designs), 0.39% of 36,242 (state machines), the same as the longer version.
+* Build time about the same on real circuits (vga_lcd 253 ms in this run, five other jobs running); tangles 0.12-2.4 s at 20,000 gates, so a limit is still needed. On the 5 real circuits counted, the 2-gate check finds every loop and no walk is needed.
+
+**Forward only** (idea of the author: `hitlist` already points forward, no source list needed; `engine_forward/`). Also: the DFS goes on where it stopped, and the walk first looks only at gates stored between the reader and the source of the back edge (idea of the author), then everywhere if no loop is there.
+* A loop with one back edge must lie in between, one with more need not: 70% of the back edges on a loop have one there in the designs, 74% in the state machines, 54% in small tangles (2-gate loops not counted). So the second look is needed.
+* Same order on all 58 real circuits; on small ones about 3% differ in place (another equally short path). Right answers: 0 wrong of 34,329 sound designs, 110 of 33,131 state machines (0.33%).
+* Tangles of 20,000 gates 0.02-0.5 s instead of 0.12-2.4 s.
+
+**Limit for tangles.** The loop search counts the wires it looks at and gives up after 2,000,000 + 20 per wire of the circuit; today's order then stays. The worst tangle of 20,000 gates now takes 27 ms (today's order 8 ms). The limit is not reached on any of the 58 real circuits, and their order is unchanged. Right answers after the change: 0 wrong of 19,206 sound designs, 65 of 18,412 state machines (0.35%).
+
+**With ICs** (`ic/ic.py`, `ic/ic2.py`): parts of the test circuits are saved as ICs and loaded again, as in the app; only circuits where `propagate()` is right are counted. Inside the engine an IC is its gates plus one buffer-like gate per pin, so the order sees through it.
+
+| ICs made from | Circuits | Today wrong | New order wrong |
+|---|---|---|---|
+| Whole flops | 10,794 | 623 | **0** |
+| 2-4 flops in an IC, each flop an IC inside it | 5,190 | 298 | 1 |
+| Random groups of gates, often cutting through a latch | 24,422 | 2,004 | 170 (0.7%) |
+
+* `optimize()` again in the middle of the run gave the same results.
+* The random groups fail because of the added pin delay, not because they are ICs: the same circuits as plain gates, with a buffer in place of each pin, fail as often (38 of 4,530, 0.8%). 114 of the 170 still have one certain answer when Icarus varies the gate delays, so they are real errors of the sweep.
+* Treating pins as plain wire (no distance) is worse on the random groups: 91 of 4,995 (1.8%). A pin has to count as a gate, as it does in `propagate()`.
+* `propagate()` is left out more often on the state machines once flops are ICs (11% instead of 4%). All 58 cases checked are races: the answer changes with the gate delays.
+* Not tested: macros with this order, and this order together with the bitmap.
+
+**Is the distance from the clock needed?** Yes. Only the order of the clock and latch gates changes below; the rest of the list stays (`engine_abl/`, env `FRONT`; tests `wide.py`, `fam_cpp.py`, `speed_abl.py`). About 500,000 circuits, gates stored in random order, only those where `propagate()` is right. Speed: 57 real circuits, best of three runs, over today's sweep.
+
+| Clock and latch gates sorted by | 103 flop types with clear (139,263) | 36 sound designs (145,859) | State machines (77,848) | 41 older types (138,662) | Speed, all / over 50k |
+|---|---|---|---|---|---|
+| Today's sweep | 6.3% | 3.5% | 9.7% | 7.3% | 1.00x / 1.00x |
+| **Distance from the clock** | **0** | **0** | **0.41%** | **1.0%** | 1.21x / 1.39x |
+| Clock logic by level, latches as the DFS left them | 0 | 0 | 0.30% | 4.1% | 1.24x / 1.47x |
+| Clock logic by level, latches in random order | 8.3% | 2.7% | 16.1% | not run | not run |
+| Everything as the DFS left it | 3.9% | 1.2% | 8.3% | not run | not run |
+| Random | 2.2% | 5.3% | 4.8% | not run | not run |
+| Farthest first | 0 | 0 | 1.9% | 0 | 1.25x / 1.37x |
+
+* Distance fails on 5 types: self-clearing 7474 counters with 4-gate latch loops (42% of them), and 4 state machine types (3 with a divided clock).
+* "Clock logic by level, latches as the DFS left them" looks as good on three sets and is faster, but it is wrong on plain 7474 shift registers (35% to 51%).
+* "Farthest first" is right on more counters, but ends differently from `propagate()` on one real circuit (`wb_dma`, 134 gates, 6 of 6 shuffles). Not traced. Probable reason for its good results: most changes point backwards, so `propagate()` does the work.
+* An earlier version of this paragraph (1.2% and 8.3% without the distance) switched off the sorting of the clock logic too; that is the "everything as the DFS left it" row.
+* Prior work: `Related_Works.md`, 0.8.
+
+### 22.7 The same order in other simulators (2026-12-28)
+**A plain visual-simulator engine.** Small C model: after each input change, repeat a full pass over all gates until nothing changes. No waves, no `propagate()`. Same circuits, only the gate order differs. 298 hookup categories (a flop design with one circuit shape, or one realistic design), 191,831 circuits. 14 categories are left out because they are faulty circuits or a faulty test (`propagate()` fails there too). Self-clearing counters are not in this set.
+
+| Gate order | Failed categories | Of the 17 realistic designs | Passes per input change, realistic |
+|---|---|---|---|
+| Order of placement (random) | 215 | 15 | 3.69 |
+| Digital-Logic-Sim's rule: first ready gate, in a loop a random one | 164 | 7 | 3.08 |
+| Usual fix: all gates look first, then all change | 102 | 0 | 5.47 |
+| **Order of 22.6** | **8** | **0** | **2.36** |
+
+* The 8 failures are all the pulsed NAND latch. In our engine, with the handoff to `propagate()`, that latch is right.
+* All 102 failures of the usual fix are circuits that never settle at power-up, mostly flops without a clear pin. DigiSim adds a rule for this case that the model does not have.
+* Digital-Logic-Sim's rule on realistic designs with this project's flop: register file with gated clocks 96% wrong, SPI 38%, AND-gated clock 29%, held clear 26%, ripple prescaler 21%, SoC 8%, divided clocks 4%.
+* This is a model of its published traversal code (`Simulator.cs`), without nested chips, buses and the random swap every 100 frames. The program itself was not run.
+
+**Verilator 5.054 on gate-level flops**, lines in random order, Icarus on the same files. Icarus: 0 wrong of 260.
+
+| Set | Verilator wrong |
+|---|---|
+| 102 categories of flop designs with clear, 174 runs | 25 runs, 16 categories (74HC74 style, pulsed Earle, mux latch with hold path first, 7474 types) |
+| 17 realistic designs with this project's flop, 51 runs | 1 run (SPI) |
+| SPI again, 35 runs | 10 runs |
+
+So this project's flop is not always safe in Verilator, as 21.5 suggested. Verilator warned (`UNOPTFLAT`) on every file, and its manual says flops built from gates are not supported: a known limit, not a bug. Usually 1-3 runs per category, so categories with rare failures are missed.
+
+### 22.8 Limits
+Transistor-level latches (TSPC, C2MOS, DICE, sense amplifier) cannot be built from gates and were not tested. Limits: small circuits except the real ones, and those use only this project's flop; inputs change while the clock is low.
+
+Files (local): `scratch/2026-12-28-latch-zoo/`.
+
+## 23. The same circuits with macro flops (2026-12-28)
+Every flop of the test circuits replaced by the project's macros (`dff`, `dffsr`); gates, inputs and expected answers unchanged; the stored gate list scrambled first. Reference: known answers, and Icarus with ordinary Verilog flops.
+
+`sweep()` already runs macro cores. What is missing is in `optimize()`: it does not know that a macro drives its Q pins. The three scratch orders below do.
+
+| Failed categories | Realistic (19) | Shift, counter, gated (8) | Older types (10) | Long clock paths (32) | Speed, 57 real circuits | Over 50k gates |
+|---|---|---|---|---|---|---|
+| `propagate()` | 1 | 0 | 2 | 9 | 1.27x | 1.51x |
+| Timed | 2 | 2 | 0 | 26 | | |
+| Today's sweep | 4 | 0 | 2 | 0 | 1.00x | 1.00x |
+| Clock + macros, Q pins, DFS | 1 | 0 | 2 | 0 | 1.19x | 1.39x |
+| **Q pins, DFS, clock + macros** (22.6 with macros) | **1** | **0** | **2** | **0** | **1.30x** | **1.66x** |
+| DFS with a macro-to-Q link | 2 | 0 | 2 | 0 | 1.08x | 1.15x |
+| Icarus, no delays | 1 | 0 | 2 | 0 | | |
+
+* **The macro flops work:** all 17 sound realistic designs are right with `propagate()`, and so is every shift, counter, gated, divided, ripple and random-logic circuit. The three failing categories (columns 2 and 4) are self-clearing ripple counters, where zero-delay Icarus fails too (80-82%).
+* **Real circuits:** 57 circuits with 57,871 macros. Every sweep order gives the same value as `propagate()` on every gate, wb_dma included.
+
+### 23.1 Loops that are left
+| Loop | Where | Works? |
+|---|---|---|
+| Through D (Q, logic, D) | Counters, state machines, CPU | Yes. The macro passes D on only at a clock edge |
+| Gates only | Latches built by hand: clock gating, held clear | Yes in `propagate()` and in the best order. Today's sweep fails on 3 of these designs |
+| Through clear | Self-clearing counters | Synchronous-clock version right; ripple versions wrong in 12-28% |
+| Any loop of gates in the 57 real circuits | None | |
+
+### 23.2 Self-clearing ripple counters, traced
+A core reads its pins live. A flop that is woken for another reason sees a new clear before the others do. In the traced counter f0 and f1 cleared at wave 6 and f2 at wave 8. The clear was released at wave 9, the same wave in which f2's output clocked f3, so f3 loaded a 1. Icarus with a delay of 1 per gate and timed mode are right on all of these circuits, and so is `propagate()` with gate-level flops (21.3). The circuit is a weak design, but this is a real difference of the macros.
+
+### 23.3 Long clock paths: a limit of `propagate()` too
+An ungated flop feeds a flop behind a clock gate and clock buffers. `propagate()` becomes wrong when the clock path is long and the data path is short:
+
+| Gates on the data path | First wrong with macros | First wrong with gate-level flops |
+|---|---|---|
+| 0 | 5 clock gates | 2 |
+| 1 | 6 | 3 |
+| 2 | 7 | 4 |
+| 4 | none up to 8 | 6 |
+
+* **This corrects "`propagate()` is right on every working design" (21.3):** those circuits had short clock paths.
+* It is a hold violation of the circuit: Icarus fails on the same gate-level netlists, and with macros at a delay of 1 per gate it fails on all of them. With ordinary flops and no delays Icarus is right.
+* The sweeps are right in all 32 cases with macros. Today's sweep is right with gate-level flops too.
+
+Not done: Icarus on the 57 real circuits with macros, macros inside user ICs, edits after `optimize()`, latch or falling-edge macros. The orders are made in Python. Files (local): `scratch/2026-12-28-macro-flops/`.
+
+### 23.4 Two small changes that fix the macro flops (scratch, 2026-12-28)
+1. **Q waits:** in `propagate()`, macro outputs go to a waiting list and come out only when nothing else changes any more. This is the idea behind Verilog's nonblocking assignment, so it is not new.
+2. **Clear rule:** a clock edge does not count if clear or set was still on just before it. D is already sampled from before the wave; now clear and set are too.
+
+Same 69 categories, 141,666 circuits, scrambled:
+
+| Method | Failed categories | Speed, 57 real circuits | Over 50k gates |
+|---|---|---|---|
+| `propagate()` today | 12 | 1.27x | 1.50x |
+| Clear rule only | 9 | | |
+| Q waits only | 3 (self-clearing counters get worse: 12% to 52%) | | |
+| **`propagate()` with both** | **0** | 1.26x | 1.51x |
+| Q waits 4 waves + clear rule | 0 (enough for 8 clock gates, not in general) | | |
+| Today's sweep, both | 2 | 1.00x (without the changes) | 1.00x |
+| **Best order (22.6), clear rule only or both** | **0** | 1.29x | 1.65x |
+
+* Real circuits: every gate equals today's `propagate()` in all 57. Circuits with gate-level flops are not slower (1.26x against 1.24x).
+* Control: see `fault.txt` for the share of circuits with one wrong gate that the same test catches.
+* **Timed mode:** a delay from clock to Q works too, but only up to a limit. Failed categories with 0, 200, 400 and 800 ps: 30, 13, 3, 0 (0 and 200-400 with the clear rule, 800 without; long clock paths of up to 8 gates). At 200 ps all categories except the long clock paths are right. The failures that are left are hold violations, which timed mode should show. The right number has to come from a cell library.
+* **Gate-level flops:** neither change applies, because the engine does not know which gates form a flop. They have a natural delay of a few gates and keep the limit of 23.3.
+* Not done: `reactor/`, macros in user ICs, edits after `optimize()`, clock and data changing in the same call, UI, a clear that ends together with a clock edge in Icarus (a recovery violation, no single right answer).
+* Files (local): `scratch/2026-12-28-macro-delay/`.
