@@ -204,6 +204,27 @@ This is our own strict version. DigiSim uses the same idea but updates stuck gat
 
 Files (local): `scratch/2026-12-27-two-phase/`, `-latch-groups/`, `-inputs-last/`, `-flop-styles/`.
 
+## Handling back edges in another way (2026-12-30)
+
+Today the sweep finishes its pass, then gives the back edges to `propagate()`. Ideas of the author, tested in an exact model of the engine on circuits with one right answer in Icarus: 8,624, and 7,927 fresh ones. Wrong circuits (first set / fresh set):
+
+| Back edges go to | Today's order | New clock-distance order |
+|---|---|---|
+| **`propagate()` after the pass (now)** | 458 / 399 | **51 / 42** |
+| `propagate()` at once, only behind the pass | 1,175 / 1,084 | 470 / 429 |
+| `propagate()` at once, whole circuit | 2,536 / 2,351 | 2,212 / 2,165 |
+| `propagate()` at once, latch gates only, the rest after the pass | not run | 345 / 285 |
+| The sweep: pointer jumps back at once | 1,201 / 1,099 | 470 / 429 |
+| The sweep: finish the pass, then sweep again from the first back edge | 471 / 412 | 95 / 85 |
+
+* **At once fails** because the clock edge has reached only part of the gates when the pass stops. Changes that start there can overtake it. In the one failure that was traced, the waves ended the pulse of a pulsed latch before the pass had reached the latch.
+* **Sweeping again** fails mostly on clocks divided by a flop. Speed in a C++ copy, with a bitmap, against `propagate()`: 4-bit computers 0.68x, 8-bit 0.74x, RISC-V 1.04x, 32x32 multiplier 2.94x. The split (latches in waves, logic in one sweep, `TODO.md`, Parked) is faster on all of them.
+* The number of gate updates stays about the same in all of them. The "at once" versions were not built in C++ or timed.
+
+**Reopen only if** the pass can tell that a clock edge has reached every latch it feeds. Sweeping again stays useful as a part of the split, not alone.
+
+Files (local): `scratch/2026-12-30-instant-propagate/`, `-jump-back/`, `-split/`.
+
 ## Measurement traps
 
 1. **Compare with the cheap fix first.** The learned order looked like a 1.24x win until prefetch was the baseline.

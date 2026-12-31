@@ -176,3 +176,125 @@ Wire paths are worked out again each time a project opens. Saving them would rem
 * **Old files** have no paths. They open as today and are fast after one save.
 * Saved paths must also go into the `LineMap` when opening, so that new wires keep away from them.
 * Wire bundles are a separate design: `Wire_Bundles.md`.
+
+### 4.5 A simpler DFFSR macro (author's design, 2026-12-28; not in `reactor/` yet)
+
+The macro copies the master-slave flip-flop. The remembered D (`memory[D]`) plays the first latch.
+
+| Pins | First latch (`memory[D]`) | Q |
+|---|---|---|
+| Clock low ("listener") | follows D | keeps its value |
+| Clock rises 0 to 1 ("executioner") | keeps its value | takes the first latch |
+| Clock stays high | keeps its value, D is not read | keeps its value |
+| Clear or set on ("hijacker"), any clock | becomes 0 (clear) or 1 (set) | becomes 0 or 1 |
+
+Clear wins over set. Replacement for `DFFSR::eval` in `reactor/Macro.h`:
+
+```cpp
+void eval(CPP_Gate *G, CPP_Gate *self) noexcept override {
+  const uint8_t ck = G[inputs[CK]].output, was = memory[CK];
+  const uint8_t rn = G[inputs[RN]].output, sn = G[inputs[SN]].output;
+  uint8_t &first = memory[D];  // the first latch
+  uint8_t v;                   // the new Q
+  memory[CK] = ck;
+  n_changed = 0;
+  if (rn == 1 && sn == 1) {
+    if (ck == 0) { first = G[inputs[D]].output; return; }  // clock low: the first latch listens to D, Q holds
+    if (ck != 1 || was != 0) return;                       // clock stays high: nobody listens
+    v = first == 1;                                        // rising edge: Q takes the first latch
+  } else {
+    v = first = rn == 0 ? 0 : sn == 0 ? 1 : 2;             // clear (wins) or set takes over the first latch and Q
+  }
+  CPP_Gate &q = G[outputs[Q]], &qn = G[outputs[QN]];
+  if (q.output == v) return;
+  q.output = v;
+  qn.output = v == 2 ? 2 : !v;
+  changed[0] = outputs[Q];
+  changed[1] = outputs[QN];
+  n_changed = 2;
+}
+```
+
+**What it fixes.** Today the macro keeps storing the real D during a clear. If the clear ends in the same wave as a rising edge, Q wrongly takes that D. This is why self-clearing counters fail (`Sweep_Methods.md` 23.2). With this design the first latch holds 0, so Q stays 0.
+
+**Measured in a scratch copy.**
+* Same Q as today's code with the separate clear rule (`Sweep_Methods.md` 23.4), from every reachable state with 0/1 inputs.
+* Same Q as a 9-gate NAND flip-flop with clear in 694,644 single input changes. The set pin was not compared with gates.
+* Same outputs as today on 10 real circuits. All five checks of `tests/run_checks.py` pass.
+* 1.10x in `propagate()` and 1.07x in today's sweep (9 circuits that use this macro), because the falling edge now returns early.
+
+**Unknown pins.**
+
+| Unknown | Rule |
+|---|---|
+| Clear on | Q = 0, whatever the other pins are |
+| Clear or set | Q unknown (set on with clear unknown gives 1) |
+| Clock or D | Q keeps its value |
+| Stored D at a rising edge | Q = 0 |
+
+* **Do not make Q unknown when D is unknown.** Tried: a counter then stays unknown for ever, even during reset, because its D comes from Q.
+* **Do not make Q unknown when the clock is unknown.** Four integrity tests want a flop to keep its value while its clock wire is cut.
+* **Do not store an unknown D as unknown yet.** A version that follows the exact 0-or-1 table was right by itself, but changed 5 of 10 real circuits: gates evaluate from their known inputs (4.3), so an unknown Q becomes made-up values behind the next gate. mem_ctrl is one of the five (4.2).
+
+**Limits.** With clear ending in the same step as a rising edge and D = 1, gate-level flops have no single answer: the 9-gate one never settles and `DFFSR_gate` takes D. Staying cleared is a choice. The wrong values of `propagate()` on long gated clocks are a separate problem and need "Q waits" (`Sweep_Methods.md` 23.3, 23.4). The plain `DFF` is not rewritten.
+
+Files (local): `scratch/2026-12-28-macro-eval/`.
+
+## 5. Final design of `optimize()` for the sweep (author's decision, 2026-12-31; not in `reactor/` yet)
+Nothing is built from this until the author has gone through it and understands every step. Tested only in scratch.
+
+**The idea.** `sweep()` is not meant to do everything. It goes through the gates once and leaves the rest to `propagate()`. So the order has one job: leave the *right* work. A clock path is either done completely by the sweep or left completely to `propagate()`, never half.
+
+**The stored order:**
+```
+inputs | ordinary gates | flop-clocked latches | clock gates + latches driven by clk, nearest the clock first
+```
+
+| Part | Why it stands there |
+|---|---|
+| Ordinary gates in front | When a flop changes, the sweep has already passed the logic behind it. `propagate()` does that logic afterwards, so every other flop still stores the old value, as in hardware. |
+| Flop-clocked latches before the clk-driven ones | Their clock comes out of another flop. When it changes, the sweep has passed them, so `propagate()` does the whole job. |
+| Clock gates and clk-driven latches last, by distance | The clock closes a latch before new data can reach it. |
+
+**Words.** *Latch gates*: gates that feed each other. *Flop-clocked latch*: its clock comes from another flop or latch, as in a ripple counter. A gated clock (`clk AND enable`) is not one, `clk` still reaches that latch.
+
+**Steps:**
+1. **Find back edges.** One full DFS from the inputs. A wire to a gate that is still open on the DFS path is a back edge.
+2. **Find latches.** At each back edge, check whether the two gates feed each other. Gates with one input (NOT, BUFFER, IC pins) and gates with all inputs from one source, as `AND(x, x)`, count as wire. Those gates are latch gates.
+3. **Measure the distance.** BFS from the marked clock over all gates. The first visit gives the distance.
+4. **Follow the clock** from the mark and stop at the first latch gate on each path. Gates passed on the way are clock gates. Latches reached are driven by clk, all others are flop-clocked.
+5. **Sort the ordinary gates** topologically by DFS, with latch outputs counted as inputs.
+6. **Write the list** in the order above. Inside the last two parts, sort by distance.
+
+The clock is marked by the student: input limit 255, or a clock name (`clk`, `clock`, `ck`, `pclk`).
+
+**What changed from the design of 2026-12-30:** the extra rule for one-input gates on the way from a latch to another latch ("step 3" in the scratch notes) is gone. Step 4 replaces it.
+
+**Which circuits it must get right.** Every circuit whose result does not depend on gate delays. If other delays change the result, the circuit has a race and is not judged. Proposed test, the same for every order: 400 Icarus chips with random gate delays 5-15 must all agree.
+
+**Results** (generated circuits, wrong values):
+
+| | Order of 2026-12-30 | This design |
+|---|---|---|
+| Two failures known before | 2 | 0 |
+| 16,551 older circuits (one has no fixed answer and is left out) | 0 | 0 |
+| 12,337 new circuits, real errors | 1 | 0 |
+| 12,337 new circuits, races that all of the first 56 chips had agreed on | 2 | 1 |
+
+* Speed: within about 2% of the order of 2026-12-30 on 6 real circuits, 0.88x to 1.14x of `propagate()`.
+* The remaining race is an SPI circuit (seed 2396731289): a flop makes the clock and another flop changes the data on the same edge. 40 of 40 ngspice chips and 395 of 400 Icarus chips give the expected value, 5 give ours. `propagate()` gets it right.
+
+**Final check, 2026-12-31** (plan and pass marks written first; order not changed; `scratch/2026-12-31-final-check/README.md`): **passed.**
+* 27 real circuits against Icarus: 0 wrong of 26.9 million bits. 19 computers and MACs running programs: all right.
+* 212,460 new generated circuits: 0 real errors by the rule above; 2,518 races.
+* A stricter look at the races left 36 doubtful circuits (20 of them wrong with `propagate()` too). Counting all 36 as errors gives 1 in 5,900. One, an SPI circuit cut by nested IC pins, is wrong only with this order.
+* Speed: 1.01x of `propagate()` on average over 10 real circuits (0.88x to 1.39x), 1.29x over today's sweep; ripple counters up to 32 flops 1.14x to 1.18x of `propagate()`.
+
+**Tried and dropped:** all gates by distance from the clock (112 certain errors in the 12,337 circuits; 259 in the older ones), and logic stored between the latches (384 in the older ones).
+
+**Not known yet:**
+* What happens when no clock is marked: then every latch counts as flop-clocked.
+* The output latch of a 7474 is not reached by the clock directly, so it also counts as flop-clocked. A variant that keeps it in the sweep (method 30) gave the same number of errors and the same speed. The plain rule was kept because it is simpler.
+* Flop macros and registers with this order.
+
+Code (local): `scratch/2026-12-31-leave/engine/Order.h`, method 29. That file holds every order tried, so the version for `reactor/` should be written fresh. Results: `scratch/2026-12-31-leave/README.md`.
