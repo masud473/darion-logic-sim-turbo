@@ -40,7 +40,7 @@ This file explains the ideas behind the measurements in `Claims.md`, what each r
 **Supported results that are not new in themselves:** the data-oriented engine (enabled by SIMA); state-level correctness against Icarus and Verilator, including a CPU program; near-zero observation cost and the bug-localisation case study; the Verilator reference problem (blocking lowering of UDP flops) and the corrected speed comparison; millisecond turnaround; breadth up to 420k gates; native-flop evidence for macros.
 
 **Other results (no re-runs):**
-- **Sweep (Claim 5).** Today's sweep needs only one topological sort; changes that point backward are found at run time and handed to the event-driven engine. That run-time test is LECSIM's. It does 200x fewer evaluations than `propagate` on hyp. It is wrong on some self-clearing counters and latch-gated flops, and its replacement, which does analyse loops, is the next task (`Sweep_Methods.md` section 18).
+- **Sweep (Claim 5).** Today's sweep needs only one topological sort; changes that point backward are found at run time and handed to the event-driven engine. That run-time test is LECSIM's. It does 200x fewer evaluations than `propagate` on hyp. It is wrong on some self-clearing counters and latch-gated flops, and its planned replacement was closed on 2026-12-31 in favour of the 512-row method (`Design_Notes.md` section 6).
 - **Turnaround (Claim 8).** Holds on every suite. The trade-off itself (a fixed engine loading data, first results far sooner, small speed cost) is Maurer's 1996 argument, so it is reported as a measurement at current scale.
 - **Native flops (Claim 12):** macro flops are 1.5-1.7x faster than gate-level flops, with 0 mismatches.
 - **Claims 10 and 11** are supporting evidence, not speed claims: 10 supports the sweep (the figure against Icarus on hyp, 1,756x in October and about 2,500x now, is a single-circuit maximum); 11 is the OOP IPC drop (4.04 to 0.26) against about 4.7 for the flat engines, supporting Claim 13.
@@ -312,7 +312,13 @@ What to expect and how to read it: the full-engine ratio (step 3) is the headlin
 
 ## 7. Open items
 
-**Next task (set 2026-12-23): new `optimize()` order, loop detection and bitmap sweep**, built together. Where it stands:
+**Current task (author, 2026-12-31): the 512-row method**, many tests at once in one register, with a simpler `optimize()` that serves it. Design, speed and accuracy: `Design_Notes.md` section 6. Open research questions:
+
+* Is one engine that chooses between a sorted sweep and waves, hand-built latches included, new? PARIS (1991) has to be read in full first (`Related_Works.md` 0.9).
+* How does it compare with Verilator and with other simulators that run many tests at once? So far it was only measured against `propagate()`.
+* Does the partition for hand-built flops (99x against 39x for waves) stay right on latch memories?
+
+**Closed 2026-12-31: new `optimize()` order, loop detection and bitmap sweep** (set 2026-12-23). Where it stood:
 
 | Question | Answer so far | Where (`Sweep_Methods.md`) |
 |---|---|---|
@@ -347,7 +353,8 @@ Small sequential circuits still run slightly slower than with `propagate`.
 |---|---|
 | Gate record, SIMA, evaluation rule | Claims 1 and 4; section 2.2 |
 | Schedules (propagate, bounded sweep) | Claim 5; section 2.1 |
-| New `optimize()`, loop detection, bitmap sweep (next task) | `Sweep_Methods.md` sections 11 to 18 |
+| **512-row method (current task)** | `Design_Notes.md` section 6 |
+| New `optimize()`, loop detection, bitmap sweep (closed 2026-12-31) | `Sweep_Methods.md` sections 11 to 18 and 24 |
 | Oscillation budget and timed handoff | Claims 3a-3d; sections 3d+ and 3e |
 | Correctness against Icarus and Verilator | `Claims.md` section 4; evidence row A |
 | Data-oriented versus OOP engines | Claim 13; sections 2.3 and 4 |

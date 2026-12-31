@@ -1,6 +1,8 @@
 # Sweep methods
 
-Everything about the sweep, `optimize()` and loops. **Next task: section 18** (new `optimize()` order, loop detection and bitmap sweep, built as one piece). Its evidence is in sections 10 to 17.
+**Closed on 2026-12-31.** All work moved to the 512-row method (`Design_Notes.md` section 6). The bitmap sweep is dropped and `sweep()` stays in `reactor/` as it is. This file is the record of the sweep work; the last to-do list is in section 24.
+
+Everything about the sweep, `optimize()` and loops. The plan was section 18 (new `optimize()` order, loop detection and bitmap sweep), its evidence is in sections 10 to 17.
 
 * Everything here was measured with scratch builds (copies of `reactor/`) or Python orders. `reactor/` still has the linear sweep of section 1.
 * Machine: Ryzen 7 9700X (Zen 5). **Busy** = all inputs random every vector, **quiet** or **sparse** = one input changes per vector.
@@ -13,8 +15,8 @@ Everything about the sweep, `optimize()` and loops. **Next task: section 18** (n
 | Method | How it walks | Cost | Where |
 |---|---|---|---|
 | **`propagate`** | Event-driven waves, first in first out | Evaluations, glitches included | `reactor/`; stays |
-| **Linear sweep** | Address order from the first to the last marked gate, testing a mark on every gate | The span, marked or not | `reactor/` today; to be replaced |
-| **Bitmap sweep** | One bit per gate; `ctz` finds the next marked gate | Marked gates, plus one word per 64 idle gates | Scratch; the chosen sweep (decided 2026-12-23) |
+| **Linear sweep** | Address order from the first to the last marked gate, testing a mark on every gate | The span, marked or not | `reactor/`; stays as it is |
+| **Bitmap sweep** | One bit per gate; `ctz` finds the next marked gate | Marked gates, plus one word per 64 idle gates | Scratch only; dropped 2026-12-31 for the 512-row method |
 
 ### 1.1 Bitmap details
 
@@ -442,6 +444,8 @@ First `optimize('sweep')` after loading, C++, 174 circuits, 5 fresh runs each, m
 Files (local): `scratch/2026-12-23-optimize-time/`.
 
 ## 18. Next task: new `optimize()`, loop detection and bitmap sweep (set 2026-12-23)
+
+**Not the next task any more** (closed 2026-12-31, see the top of this file).
 
 **Changed 2026-12-26:** the time order is dropped and today's order stays (`Failed_Paths.md`). The bitmap sweep and loop detection remain.
 
@@ -1137,3 +1141,97 @@ Same 69 categories, 141,666 circuits, scrambled:
 * **Gate-level flops:** neither change applies, because the engine does not know which gates form a flop. They have a natural delay of a few gates and keep the limit of 23.3.
 * Not done: `reactor/`, macros in user ICs, edits after `optimize()`, clock and data changing in the same call, UI, a clear that ends together with a clock edge in Icarus (a recovery violation, no single right answer).
 * Files (local): `scratch/2026-12-28-macro-delay/`.
+
+---
+
+## 24. The old plan for `optimize()` and the sweep (moved from `TODO.md`, 2026-12-31)
+
+**Closed.** On 2026-12-31 the author moved all work to the 512-row method (`Design_Notes.md` section 6). The bitmap sweep is dropped and the gate order for the sweep is abandoned (what it could do and why: `Design_Notes.md` section 5). The text below is the to-do list as it stood, for the record. "Section" in it means a section of the old `TODO.md`.
+
+### 24.0 Order of work, as last written
+Order decided by the author on 2026-12-30: **easy gains, new `optimize()`, sweep, then probably macros.** Every engine change goes into a scratch build first, then into `reactor/` with the author's approval, then `python tests/run_checks.py`.
+
+**Changed 2026-12-31 (author's plan). The order is now:**
+1. **Small changes to `optimize()`** (section 2): a macro drives its Q pins; a flop macro breaks the sort, so a counter is not a loop; report whether gates are left over.
+2. **512-row method for the judge** (section 5), two modes, chosen by the engine: everything sorted and every flop clocked straight from the inputs -> topological passes; gates left over (hand-built latch) or a flop clocked by another flop -> waves. *Corrected 2026-12-31:* repeated passes gave real errors on 24 of 3,817 random circuits where flops clock flops, waves gave 0 (`scratch/2026-12-31-rows-macros`). A test that does not settle goes to `propagate()`.
+3. **Later, optional: the partition for hand-built flops** (latches and clock path in waves, the rest sorted). About 99x of `propagate()` per test against 39x for waves, 9 real circuits. Needs the plain-clock check, and latch memories must go to waves. Prototype, accuracy and speed: `scratch/2026-12-31-rows-latches/README.md`.
+4. **The one-pass latch ordering**: on hold (`research/Design_Notes.md` section 5).
+
+RAM in the 512-row method: every test has its own address, so 512 memories and a lookup per test. Design it before building the RAM macro.
+
+### 24.2 New `optimize()`: the gate order
+**START HERE: the macro sort** (`research/Design_Notes.md` section 5.1).
+* (open then) Scratch build: `optimize()` learns that a macro drives its Q pins. Order: inputs | Q pins | gates by DFS | macros and clock gates. Check it against `propagate()` on every gate of the 57 real circuits.
+* (open then) A circuit with a gate loop (a hand-built latch) runs in `propagate()`; every other circuit may use `sweep()`.
+* (open then) Then `reactor/`, with the author's approval.
+
+**On hold: the latch ordering, an optional mode for gate-level circuits.** Final design, decided 2026-12-31: `research/Design_Notes.md` section 5. It replaces the order and the steps described below, which stay as history.
+* (open then) Go through the design with the author, step by step. **Nothing is built before the author fully understands it.**
+* (done) Final check passed (2026-12-31): 27 real circuits, 212,460 generated ones, 19 computers. Still to test: flop macros and registers with this order, and no clock marked.
+* (open then) Write it fresh in a scratch build, then move it into `reactor/` (author's approval).
+
+Built and tested in scratch (2026-12-28), checked again against Icarus (2026-12-30).
+
+**Problem.** `sweep()` goes through the gates once, in stored order, and hands changes that point backwards to `propagate()`. Today's order from `optimize('sweep')` does not know which gates form latches or where the clock goes. New data can then reach a latch before the clock has closed it, and the flop stores the wrong value. In the test circuits, where `propagate()` is right, today's sweep is wrong in 3.4% of the ordinary designs and 9.5% of the random state machines.
+
+**The new order:** inputs | ordinary gates | clock and latch gates, nearest the clock first. The clock then travels through the latches the way it does in `propagate()`.
+
+**How `optimize()` finds it:**
+1. Run today's DFS. Gates in a loop, and everything behind them, stay stuck.
+2. Take out all pairs of gates that feed each other (the usual latch) and let the DFS go on where it stopped.
+3. If gates are still stuck, there are longer loops. For each back edge, walk forward along `hitlist` from the reader to the source; the path is the loop. Look first only at gates stored between the two, then everywhere. Take out the shortest loops, continue the DFS, repeat until nothing is stuck.
+4. Count the distance of every gate from the clock (BFS). This step is needed: with only the clock's own gates sorted, plain 7474 shift registers come out wrong in 35% to 51% of the gate orders.
+5. Write the list: inputs, ordinary gates by DFS, then the latch gates and the clock's own path, sorted by distance.
+
+**The clock is marked by the student:** input limit `INFINITE` (255), or a clock name (`clk`, `clock`, `ck`, `pclk`). There is no automatic search. If nothing is marked, the sweep is not faster and pulsed latches can come out wrong.
+
+**Limit for tangles.** The loop search gives up after a fixed amount of work, and today's order stays. Worst case tested: 27 ms at 20,000 gates. None of the 58 real circuits reaches it.
+
+| Where `propagate()` is right | Today wrong | New wrong |
+|---|---|---|
+| 36 sound designs, 19,206 circuits | 659 | 0 |
+| Random state machines, 18,412 | 1,744 | 65 |
+| Flops as ICs, 10,794 | 623 | 0 |
+| Flops as ICs inside bigger ICs, 5,190 | 298 | 1 |
+| Random pieces cut into ICs, 24,422 | 2,004 | 170 |
+
+Speed on 57 real circuits: 1.20x over today's sweep (1.43x over 50k gates), about equal to `propagate()` (1.21x over 50k). `optimize()` takes 1.3x as long.
+
+**Known limits.** It is not a proof. It still fails on some state machines with a divided clock, on self-clearing counters, and when an IC boundary cuts through a latch, because every pin adds a gate delay. For judging, `propagate()` stays the safe choice.
+
+Code: `scratch/2026-12-28-cpp-order/engine_forward/Order.h` (about 115 lines) and its call at the end of the sort in `Circuit.pyx`. Details: `Sweep_Methods.md` 22.6e.
+
+**Checked against Icarus (2026-12-30).** 8,624 circuits where every simulated chip gives the same answer: today's sweep 94.69% right, `propagate()` 99.28%, the new order 99.41%, Digital 99.33%. What is left: latch memories, two-phase latch pipelines and a few divided clocks (`scratch/2026-12-29-trace-failures`).
+
+These numbers count a circuit that does not settle as wrong, even at power-up before a latch is written. Judged by values only, on 16,551 circuits: today's sweep 94.83%, `propagate()` 99.99%, latch-first order 99.93% (12 wrong, all with a divided clock or a push button as clock); table in `research/data`.
+
+* (done) Same order as the tested Python version, limit for tangles, ICs (2026-12-28, scratch).
+* (open then) (Not needed for the final design, which does not use `take_out`.) Fix the bug in `Order.h`, `take_out`: a gate already waiting in `ready` tells its readers twice, so some real loops are missed.
+* (done) *Decided 2026-12-31: those latches are left to `propagate()`, see `Design_Notes.md` section 5.* Decide on the rule for clocks made by a flop (the gates between that flop and the latches it clocks join the clock group). With the bug fix: 51 to 45 wrong on the old circuits, but 42 to 44 on new ones, so no clear gain. The split needed it, and that is parked: probably leave it out.
+* (open then) Where the clock comes from: the student's mark first, then a clock pin stored in the IC, then the name. The stored pin gave 0 wrong in 5,457 circuits of flop ICs. Finding that pin when an IC is saved is untested.
+* (open then) Registers and flop macros: their outputs count as inputs, and they go last with the clock path. Logic macros: inputs, macro, its outputs, then the readers. Do not sort registers like logic macros: 3,679 of 54,144 wrong, against 0 (`scratch/2026-12-30-modules/cpp`).
+* (open then) `optimize('simulate')`: try plain first-reached BFS instead of the topological BFS (1.16x for `propagate` over 50k gates, about even below; scratch only). Measure its build time, macros and ICs. The sweep keeps its own order. Also test orders for the timed mode.
+* (open then) Right answers and the time `optimize()` takes, on the usual sets: small random families, 156 circuits, RISC-V, edits after `optimize()`, macro flops, Icarus and Verilator.
+* (open then) Move it into `reactor/` (author's approval): `Order.h`, the call, the clock mark. Then `python tests/run_checks.py`, the speed tables, `CHANGELOG.md`.
+* (open then) App: a way to mark an input as the clock.
+
+### 24.3 Sweep (after the new order)
+**Decided by the author (2026-12-30): one full sweep, then `propagate()`, as today, with the new order.** No split, no repeated sweeps, no handling of back edges in the middle of a sweep (`Failed_Paths.md`, "Handling back edges in another way").
+
+Plan: `Sweep_Methods.md` section 18, without its time order (dropped 2026-12-26, `Failed_Paths.md`). The bitmap alone does not fix wrong answers (`Sweep_Methods.md` 10.4), the order of section 2 does most of that.
+* (open then) **Bitmap sweep with the new order.** Wrong on as many circuits as the plain sweep (51 of 8,624). Slower or equal on small computers and RISC-V so far (0.88-0.96x of `propagate()`), so measure large circuits before adding it.
+* (open then) Loop detection in C++: leftovers in list order, alarm after too many sweeps. After the alarm, look for a repeated state before calling it endless (2V and k+1 are not proven bounds). Measure its cost.
+* (open then) When `propagate()` reaches its limit, try the sweep before the timed queue (16.1; tested in a copy).
+* (open then) Speed of the C++ build against `propagate` and today's sweep. The "before" numbers are stored (2026-12-25, 80 circuits, three pinned runs): `scratch/2026-12-25-todo-tests/results/speed_summary.json` (taken before the audit: measure `usb_funct`, `ac97_ctrl`, `mem_ctrl` and `vga_lcd` again, their clocks changed).
+* (open then) Move it into `reactor/` (author's approval), then measure Claim 5 again. Use `propagate` for judging.
+* (open then) **Truth-table groups, after the sweep** (`Sweep_Methods.md` section 19): 1.43x over the new sweep on real circuits in a test program, up to 5.6x. First decide how a folded gate is read and edited, and how unknown values work.
+
+### 24.4 512-row method, first version of the to-do
+* (open then) **512-row method: many tests at once** (decided 2026-12-31: after the macro sort). One bit per test, 512 tests in one AVX-512 register, every gate computed once in sorted order. Tested in `scratch/2026-12-31-gpu`; start with `demo.py` and `demo_flop.py`.
+  1. Needs the sorted list from `optimize()`, and flops as macros. A flop built from gates is a loop and cannot run in one pass. *Corrected 2026-12-31:* it can run in waves with 512 bits per gate, as `propagate()` does: 9 real circuits right in a Python prototype, speed not measured (`scratch/2026-12-31-rows-latches`).
+  2. A separate, read-only `run_rows()` beside the engine, for the judge and truth tables. Not inside `propagate()` or `sweep()`.
+  3. Three plain cases (AND, OR, XOR) and an optional invert. SIMA was 16-21% slower here on small circuits and does not fit 512 rows. One more case for the flop: `rose = CK & ~old; Q = (D & rose) | (Q & ~rose); Q |= ~SN; Q &= RN`. Read the D of every flop before writing any Q.
+  4. If a gate reads a later gate (a loop, such as a student's latch), use the normal engine for that circuit.
+  5. Check: same answers as the macro engine and Icarus. So far: 89 repository circuits against Icarus, outputs equal; every flop equal on the clocked IWLS circuits, except a race in `ac97_ctrl`.
+  6. Limits: only 0 and 1 (no unknown), no timing, no editing. A clocked circuit gets 512 separate runs, not one long run split up.
+  7. Speed: 2,000 submissions in 0.51 s on 8 cores, Icarus 61 s. Without flops it could be built before the macros.

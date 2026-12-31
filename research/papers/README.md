@@ -38,6 +38,7 @@ Most useful first. "Free" means it opens in a normal browser; automatic download
 
 | # | Paper | Why | Where |
 |---|---|---|---|
+| 0 | **Gouders and Kaibel, PARIS, ICCAD 1991, pages 542-545** | **Closest work to the 512-row method (current task): many patterns at once on sequential circuits; only the abstract was read** | Library: search the title on IEEE Xplore |
 | 1 | Wang et al., EPICS, DAC 2025 | Loop groups in sequential circuits; only the abstract was read | University library: <https://doi.org/10.1109/DAC63849.2025.11132928> |
 | 2 | Maurer, report DA-14 on cyclic circuits, University of South Florida, 1991 | Loops in levelized simulation | Search by title or number; may only exist on request |
 | 3 | Dahlgren, VLSI Test Symposium 1997 | Follow-up to the 1996 paper | Library: <https://doi.org/10.1109/VTEST.1997.599460> |

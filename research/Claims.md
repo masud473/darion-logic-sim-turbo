@@ -16,7 +16,7 @@
 | 3c. Non-fatal promotion of cycling cones to the timed queue | Supported with conditions |
 | 4. 24-byte POD layout | Supported (size); no effect of field order was measured |
 | 13. Data-oriented engine removes the OOP object-graph overhead (branch and cache optimization) | **Supported on every suite**: the OOP engine needs a median 2.08x the cycles of `rx-prop` over all 88 master-test circuits in 8 suites (single runs; 1.5x or more on 86 of 88), 1.9-2.2x in 9 repeats on ITC99 and 1.5-3.2x in 7 repeats on 20 other circuits (both re-measured 2026-10-22); a second CPU (Zen 3) gives 1.7-2.9x. The harness ablation attributes most of it to dispatch plus the evaluation rule, little to layout unless memory is scattered |
-| 5. Bounded topological sweep with back-edge escape | **Supported with conditions (changed 2026-12-23):** wrong on some circuits built from loose gates (self-clearing counters, latch-gated 7474 flops). A replacement is the next task (`Sweep_Methods.md` section 18) |
+| 5. Bounded topological sweep with back-edge escape | **Supported with conditions (changed 2026-12-23):** wrong on some circuits built from loose gates (self-clearing counters, latch-gated 7474 flops). The planned replacement was closed on 2026-12-31 in favour of the 512-row method (`Design_Notes.md` section 6), so this claim stays about today's `sweep()` |
 | 6. Inertial glitch absorption | Supported (see timing report) |
 | 7. Decoupled visual interface | Engineering, not a research claim |
 | 8. Turnaround vs. Verilator | Supported on every suite (load faster than Icarus compiles on 88/88 circuits, than a Verilator build on 87/87); the trade-off itself is prior art (Maurer 1996, LECSIM); memory is below Icarus only on the sequential suites |
@@ -241,7 +241,7 @@
 ### Claim 5: Dynamic bounded topological sweep with back-edge escape: Supported with conditions
 * **Correction and plan (2026-12-23).**
   - *Wrong answers found:* on small random circuits this sweep was wrong in 15.3% of runs with latch-gated 7474 flops and in 17.7-20.6% with self-clearing counters; `propagate` was right in every run. Ordinary one-clock circuits, shift registers and ripple counters had none (`Sweep_Methods.md` 10.3, cause in 10.4). The checks below did not contain such circuits.
-  - *Planned replacement:* a new gate order in `optimize()`, loop detection and a bitmap sweep (`Sweep_Methods.md` section 18). Scratch results: 0 wrong in the same kinds of test and 1.42x of `propagate` on 78 real circuits, against 0.95x for today's sweep. None of it is in `reactor/`, so it is not a claim yet.
+  - *Planned replacement (closed 2026-12-31, not built):* a new gate order in `optimize()`, loop detection and a bitmap sweep (`Sweep_Methods.md` section 18). Scratch results: 0 wrong in the same kinds of test and 1.42x of `propagate` on 78 real circuits, against 0.95x for today's sweep. None of it is in `reactor/`, so it is not a claim yet.
   - Until then, use `propagate` where a right answer matters more than speed.
 * `sweep()` walks the contiguous array between the lowest and highest triggered gate, skips unmarked gates by flag test, and hands back-edges (`target <= curr`) to `propagate`. Correctness verified by the fuzz in Claim 1 (COMPILE mode, optimized and unoptimized layouts).
 * **Feedback and oscillation (2026-10-21).**
@@ -429,7 +429,7 @@ The counting idea, data-oriented design as a technique, the turnaround trade-off
 * Darion's per-gate cost also grows with size (+63% over a 32x size increase on replicated b14) and with activity.
 
 ### Still open
-* **Next task (2026-12-23):** new `optimize()` order, loop detection and bitmap sweep (`Sweep_Methods.md` section 18). Claim 5 has to be measured again afterwards.
+* **Current task (2026-12-31):** the 512-row method (`Design_Notes.md` section 6). Not a claim yet: it exists only in scratch, was measured only against `propagate()`, and the prior art is not read in full. The new `optimize()` order and the bitmap sweep are closed, so Claim 5 needs no new measurement.
 * Macros: implemented for flops (Claim 12); remaining are RAM/ROM, mux and combinational kinds, and a no-regression timing of the dispatch on circuits without macros.
 * Speed comparison on the real tv80 workload (testbench fixed 2026-12-25), other non-ITC99 netlists. (EPFL large/mammoth and multi-clock OpenCores verification were done on 2026-10-22, section 4.)
 * To verify: Digital's oscillation limit, VCS/Xcelium defaults, Wang & Maurer's DAC venue/pages, Riedel & Bruck pages, and a verified levelized-compiled-simulation reference.

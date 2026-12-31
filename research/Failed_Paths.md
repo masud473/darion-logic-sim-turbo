@@ -240,11 +240,33 @@ Files (local): `scratch/2026-12-30-instant-propagate/`, `-jump-back/`, `-split/`
 9. **A repeated state must include everything the next step uses**, also the order of a queue (2026-12-23). A test that left it out looked right and was wrong a few times per million.
 10. **Delete the generated C++ and `.so` files before rebuilding a copied engine.** Copying resets the file times, so the build silently kept the old code (2026-12-23).
 
+11. **Q and QN do not change at the same instant.** In a real flop QN comes after Q. Delay chips that change both together blamed `propagate()` in 3 circuits where transistor-level chips agree with it (2026-12-31, `Design_Notes.md` 4.5).
+
 ## Evaluating groups of gates as a block (2026-12-23)
 
 The way ESSENT and LECSIM do it: one active bit per group, all gates of the group evaluated by reading their inputs. 0.66-0.78x of the bitmap sweep, slower on most rows. Placing latch gates last (ESSENT's register order): 0.99x. Table in `Sweep_Methods.md` section 19, with the variant that does work (truth tables).
 
 **Reopen only if** the engine generates compiled code.
+
+## Bitmap sweep (dropped 2026-12-31)
+
+It worked (1.42x of `propagate()` on 78 real circuits, scratch only), but the 512-row method is about 119x per test on real circuits with macro flops, and both need a sorted list. For a single test the plain engine is fast enough. Details: `Sweep_Methods.md`.
+
+**Reopen only if** one single, long test must become faster.
+
+## Sorted 512-row passes for flops that clock other flops (2026-12-31)
+
+Repeating the sorted pass until nothing changes looked enough. It gave real errors on 24 of 3,817 random circuits: a pass gives logic no delay, so a flop deep in a clock chain sees new data too early. Waves gave none. Use waves there.
+
+## Running macros at another moment in `propagate()` (2026-12-31)
+
+Meant for the 4 of 4,200 circuits that the simpler DFFSR macro leaves (`Design_Notes.md` 4.5).
+
+| Idea | Result | Why not |
+|---|---|---|
+| Each signal taken in as it arrives | 0.95x with macros, 0.92x without | A test on every wire. Transistor-level chips show that it breaks 3 of the 4 circuits |
+| Macros first in every wave | 0.88x with macros | Every wave has to pick out its macros. Same 3 circuits |
+| New D at the rising edge | 221 of 4,200 circuits wrong | Breaks shift registers |
 
 ## Not settled
 

@@ -1,4 +1,6 @@
-# Design notes: macros, packed hitlists, sweep layout, clock pacing
+# Design notes: macros, packed hitlists, clock pacing, the 512-row method
+
+**Current work: section 6, the 512-row method** (author's decision, 2026-12-31). Section 5 is abandoned and kept as a record.
 
 Design decisions and the measurements behind them. Numbers are in `Claims.md` and `Benchmark/`.
 
@@ -146,7 +148,7 @@ The X bits that did not change are either the same for every start, where Icarus
 
 ## 4. Designs for open work (moved word for word from `TODO.md`, 2026-12-22)
 
-The design of the next task (`optimize()`, loop detection, bitmap sweep) is in `Sweep_Methods.md` section 18, not here.
+The current task is in section 6. The earlier one (`optimize()`, loop detection, bitmap sweep; `Sweep_Methods.md` section 18) was closed on 2026-12-31.
 
 ### 4.1 High-impedance values
 
@@ -240,8 +242,43 @@ void eval(CPP_Gate *G, CPP_Gate *self) noexcept override {
 
 Files (local): `scratch/2026-12-28-macro-eval/`.
 
-## 5. Final design of `optimize()` for the sweep (author's decision, 2026-12-31; not in `reactor/` yet)
-Nothing is built from this until the author has gone through it and understands every step. Tested only in scratch.
+**Checked again, 2026-12-31. Status: written down only, the author decides when it goes into `reactor/`.**
+
+*Where the errors come from.* A gate gets its new output the moment a signal reaches it. A macro is queued and reads all its inputs one wave later, when other signals may have moved on. It then sees a clock edge and a later (or earlier) change of D or RN together. The logic of the flop is not the cause: today's code gives the same answer as the ten-gate flop (`tests/src/DFFSR_gate.json`) wherever that flop has a clear answer. This design protects against the late reading when a clear is involved.
+
+Test: 4,200 random counters and state machines, every flop after every step, against 60 chips with random gate delays. Circuits where all chips disagree and no race came first (31 exact ties left out: the same flop drives clock and D):
+
+| `propagate()` with | Real errors | Speed, 10 macro circuits | Speed, 2 without macros |
+|---|---|---|---|
+| today's macro | 24 (20 self-clearing, 4 gated clock) | 1.00x | 1.00x |
+| **this design** | **4** (gated clock) | **1.04x** | 1.00x |
+| this design, each signal taken in as it arrives | 0 | 0.95x | 0.92x |
+| this design, macros first in every wave | 0 | 0.88x | 1.01x |
+| flops built from gates | 0 | | |
+
+*Order of the checks.* All 120 orders of clear, set, clock low, rising clock and clock high were compared with the ten-gate flop in every reachable state. The 12 best have clear and set before the clock, and this design is one of them: clear > set > clock low > rising clock > clock high. With nearly equal gate delays it differs from the ten-gate flop in 3 of 172 clear cases, all with clear or set changing at the same instant as the clock edge. That is the choice described under Limits. Taking the new D at a rising edge instead of the stored one breaks shift registers: 221 of the 4,200 circuits wrong.
+
+*The last 4 circuits.* A clock gated by a flop, `AND(clk, q)`, with D straight from the same flop. Built from transistors (ngspice, generic 0.18 um models, not a foundry kit; three kinds of flop, 25 chips each):
+
+| Circuit | D from | Chips that agree with `propagate()` |
+|---|---|---|
+| 1100034, 600087, 1200021 | QN | 223 of 223 |
+| 2500002 | Q | 6 of 74 |
+
+In hardware QN changes after Q, so D from QN is still old when the gated clock rises. The delay chips changed Q and QN at the same instant and were wrong there. So one real error is left, and the two arrival methods above would break the three circuits that are right. **Known limit: a clock gated by a flop's Q, with D wired straight from the same Q.**
+
+*Not checked:* the 20 self-clearing circuits as transistors, the timed mode and `sweep()` on these circuits.
+
+Files (local): `scratch/2026-12-31-macro-fix/` (the code by priority: `Macro_author_priority.h`), `scratch/2026-12-31-rows-macros/`, `scratch/2026-12-31-gated-clock-spice/`.
+
+## 5. Final design of `optimize()` for the sweep (abandoned 2026-12-31, never in `reactor/`)
+**Abandoned by the author on 2026-12-31.** Kept as a record, not as a plan.
+
+**What it could do.** One `sweep()` plus `propagate()` gave the right answer on flops built from plain gates: 0 real errors on 212,460 generated circuits (today's sweep: an estimated 8,600) and 0 wrong bits on 27 real circuits against Icarus. 1.29x of today's sweep, 1.01x of `propagate()`.
+
+**Why we moved on.** It makes one test at a time right, not fast, and `propagate()` already gives right answers at that speed. The 512-row method (section 6) runs 512 tests at once: about 119x of `propagate()` on real circuits with macro flops, 39x with hand-built flops in waves. It needs none of this order: with macros the sort meets no loops, and waves need no order at all.
+
+Tested only in scratch.
 
 **The idea.** `sweep()` is not meant to do everything. It goes through the gates once and leaves the rest to `propagate()`. So the order has one job: leave the *right* work. A clock path is either done completely by the sweep or left completely to `propagate()`, never half.
 
@@ -298,3 +335,118 @@ The clock is marked by the student: input limit 255, or a clock name (`clk`, `cl
 * Flop macros and registers with this order.
 
 Code (local): `scratch/2026-12-31-leave/engine/Order.h`, method 29. That file holds every order tried, so the version for `reactor/` should be written fresh. Results: `scratch/2026-12-31-leave/README.md`.
+
+### 5.1 What is built first: the macro sort (2026-12-31)
+**Replaced the same day by section 6.** The macro sort is still needed, but for the 512-row method and not for `sweep()`. The measurements below stand.
+
+```
+gate loop in the circuit (hand-built latch)?
+   yes -> propagate()   (optional: the sweep with the latch ordering above)
+   no  -> sweep()       (combinational, or macro flops)
+```
+The macro sort is the design above without its latch steps: `inputs | Q pins | gates by DFS | macros and clock gates`. `optimize()` must learn that a macro drives its Q pins.
+
+**Speed against `propagate()`**, 57 real circuits with macro flops, same final values on every gate (checked 2026-12-28). Timed again on 2026-12-31, one circuit at a time on one core, another scramble of the gate list:
+
+| Order | 2026-12-28 | 2026-12-31 | More than 5% faster / slower (2026-12-31) |
+|---|---|---|---|
+| Today's sort | 0.79x | 0.78x | 1 / 52 circuits |
+| **Macro sort** | 1.02x | **1.00x** | 13 / 11 circuits |
+
+By kind of change (2026-12-31, macro sort): clock rises 1.08x, clock falls 1.16x, data inputs 0.67x.
+
+**Why this order of work:**
+* With macros the sweep and `propagate()` are equally fast, so speed does not decide. The sweep was right in all 32 long clock paths where `propagate()` failed 9 (`Sweep_Methods.md` 23), and the 512-row method needs the sorted list.
+* The 512-row method is about 10x faster than both (2,000 submissions: 0.51 s, sweep 5.1 s, `propagate()` 6.3 s).
+* On gate-level flops the latch ordering is only 1.01x of `propagate()`.
+
+**What it costs on gate-level flops: no known real error.** 400 random misses of each method in the final check were judged by the same rule (400 Icarus chips with random gate delays; all agree = real error, otherwise a race):
+
+| Method | Unexpected of 212,460 | Real errors in the 400 judged | Estimated real errors in total |
+|---|---|---|---|
+| Today's sweep | 15,627 | 220 | about 8,600 (7,800-9,300) |
+| Order of 2026-12-30 | 2,129 | 17 | about 90 (57-143) |
+| `propagate()` | 6,437 | **0** | 0 (at most about 60) |
+| Latch ordering (section 5) | 2,518 | **0** | 0 (all 2,518 were judged) |
+
+So `propagate()` differs from the expected value more often, but in the sample only on circuits with a race. In 25 of its 400 (19 of the latch ordering's 400) no chip gave our value; the stricter second look was not done for `propagate()`. Script: `scratch/2026-12-31-final-check/judge_sample.py`, `sumsample.py`.
+
+**Not tested:** the macro sort in C++ (the order was made in Python), macros inside user ICs, edits after `optimize()`, circuits that mix macros and hand-built latches.
+
+## 6. The 512-row method (author's direction since 2026-12-31; not in `reactor/` yet)
+All work moves here. It replaces the bitmap sweep and the plans for a faster `sweep()`. Nothing is built before the author has gone through this section.
+
+**The idea.** One bit per test. An AVX-512 register holds 512 bits, so one AND instruction calculates a gate for 512 tests at once. It is meant for the judge: the same circuit, many tests. A single test gains nothing.
+
+**What stays.** `propagate()` is the engine of the editor and the reference for every check. `sweep()` stays as it is, for the one start sweep in the editor.
+
+### 6.1 Two modes, chosen by the engine
+```
+gates left over after the sort (a loop without a macro)?   yes -> waves
+does any flop's clock come from another flop?              yes -> waves
+otherwise                                                      -> sorted sweep
+a test that does not settle                                    -> propagate(), that test alone
+```
+
+| | Sorted sweep | Waves |
+|---|---|---|
+| A step | calculate the marked gates once, in order; then all flops whose inputs changed; repeat until nothing changes | calculate all marked gates and flops from the old values, then change them together; repeat |
+| Needs an order | yes | no |
+| Hand-built latches | no | yes |
+| Flops clocked by flops | **no** | yes |
+
+A gate is marked when one of its inputs changed in any of the 512 tests.
+
+**Why no loop has to be cut.** A Q pin holds a stored value, so it is known before the sweep starts, like an input. The sort begins at the inputs and the Q pins and stops at every flop. A counter's loop therefore ends at the flop. The circuit is still sequential: the loop goes round once per clock edge.
+
+**Why flops clocked by flops need waves.** A sweep finishes all logic at once, as if it had no delay. A flop far down a clock chain then sees data that should still be on its way. This is timing, not order, so no sort can fix it.
+
+### 6.2 The flop
+Read the inputs of all flops first, then write any Q. Per flop, 512 tests at once:
+```
+rose  = CK & ~old CK
+Q     = (stored D & rose) | (Q & ~rose)
+Q     = (Q | ~SN) & RN
+```
+The prototype uses this form. To do: the same rule as in 4.5, where a clear or set also takes over the stored D. Not tested here yet.
+
+### 6.3 Speed
+One core, packing of the inputs included, against `propagate()`:
+
+| Circuits | Sorted sweep | Waves |
+|---|---|---|
+| 10 real circuits, macro flops | **119x** (22x s420 to 600x des_perf) | |
+| the same, 5 of them | about 120x | about 25x (15x to 42x) |
+| 120 small random circuits, macro flops | 58x | 57x |
+| 9 real circuits, hand-built flops | 99x (partition, see 6.6) | 39x |
+
+Without packing, the small circuits reach 370x and 334x. The comparison is with our own engine. A fair one with Verilator and with other simulators that run many tests at once is still to be made.
+
+### 6.4 Accuracy
+| Circuits | Sorted sweep | Waves |
+|---|---|---|
+| 10 real circuits with macros, against `propagate()` | 0 wrong gates | 0 wrong gates (5 circuits) |
+| 383 random circuits, all flops on the input clock | 0 different | 0 real errors |
+| 3,817 random circuits, flops clock flops | 24 with real errors | 0 real errors |
+| 205,264 generated circuits with hand-built flops, known answers | 0 real errors (partition) | 0 real errors |
+
+A real error is a value that all random-delay chips contradict. Everything else that differed was a race.
+
+*Open:* only 6 of the 512 tests were compared in the macro runs. Waves differ from the corrected `propagate()` on 21 circuits that are not judged yet. In three circuits the chips contradict both. The chips changed Q and QN at the same instant, which hardware does not (4.5), so the counts can still move.
+
+### 6.5 What `optimize()` has to deliver
+1. The gates in topological order, inputs and Q pins first.
+2. The flops as a separate list.
+3. The gates it could not sort.
+4. Whether a flop's clock reaches back to a Q pin.
+
+No loop cutting, no latch ordering, no distance from the clock, no clock marked by the student.
+
+### 6.6 Limits and open decisions
+* Only 0 and 1, no unknown. No timing, no editing.
+* RAM: every test has its own address, so 512 memories and a lookup per test.
+* Machines without AVX-512 need a narrower version (256 or 64 tests).
+* Order of building, suggested and not decided: waves first, because they handle every circuit, then the sorted sweep with waves as its check.
+* Optional, the research part: a partition for hand-built flops, latches and clock path in waves and the rest sorted.
+
+Files (local): `scratch/2026-12-31-rows-macros/`, `scratch/2026-12-31-rows-latches/`, `scratch/2026-12-31-gpu/`.
