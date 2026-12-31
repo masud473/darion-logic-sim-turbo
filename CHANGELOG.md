@@ -3,6 +3,15 @@
 What changed, newest first. Each entry also says what was left out on purpose and what is still open.
 Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
 
+## 2026-12-31: Clear and set take over the whole DFFSR
+
+The DFFSR macro now works like a master-slave flip-flop: the first stage follows D only while the clock is low, and a clear or set takes over both stages. Before, a clear that ended together with a rising clock let Q take D, which broke some self-clearing counters. Measured in a scratch copy: real errors of `propagate` on 4,200 random circuits 24 before, 4 after, and 1.04x speed on 10 circuits with macros. All of `tests/run_checks.py` passes. Design: `research/Design_Notes.md` 4.5.
+
+### Not done
+- The 4 circuits left have a clock gated by a flop, with D straight from the same flop.
+- The plain `DFF` is unchanged.
+- No permanent test covers this case yet.
+
 ## 2026-12-27: Gate order and flip-flop designs written up
 
 The engine did not change. An ordered sweep can give a wrong answer depending on the flip-flop design and the gate order. Measured on 17 flop designs, 57 clocked real circuits, Icarus and Verilator: `research/Sweep_Methods.md` section 21. Fixes that failed, and the two-phase `propagate` (0.80x): `research/Failed_Paths.md`. Who else saw it: `research/Related_Works.md` 0.8.

@@ -312,7 +312,7 @@ What to expect and how to read it: the full-engine ratio (step 3) is the headlin
 
 ## 7. Open items
 
-**Current task (author, 2026-12-31): the 512-row method**, many tests at once in one register, with a simpler `optimize()` that serves it. Design, speed and accuracy: `Design_Notes.md` section 6. Open research questions:
+**Current task (author, 2026-12-31): the 512-row method**, many tests at once in one register. `optimize()` stays as it is. Design, speed and accuracy: `Design_Notes.md` section 6. Open research questions:
 
 * Is one engine that chooses between a sorted sweep and waves, hand-built latches included, new? PARIS (1991) has to be read in full first (`Related_Works.md` 0.9).
 * How does it compare with Verilator and with other simulators that run many tests at once? So far it was only measured against `propagate()`.

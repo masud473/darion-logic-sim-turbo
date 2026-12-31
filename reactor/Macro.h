@@ -68,31 +68,36 @@ struct DFF : MacroCore {
 };
 
 // D flip-flop with asynchronous active-low reset and set: inputs CK, D, RN, SN (pin order of DFFSR.json); outputs
-// Q, QN. RN = 0 clears (and wins over SN), SN = 0 sets, an unknown RN or SN makes Q unknown, otherwise as DFF.
+// Q, QN. memory[D] is the first latch of a master-slave flop. The checks run in order of priority: clear, set, an
+// unknown clear or set, then the clock. Clear and set take over the first latch as well as Q, so a clear that ends
+// together with a rising clock leaves Q at 0 (self-clearing counters).
 struct DFFSR : MacroCore {
   enum { CK, D, RN, SN };
   enum { Q, QN };
   DFFSR() : MacroCore(4, 2) {}
   void eval(CPP_Gate *G, CPP_Gate *self) noexcept override {
-    uint8_t ck = G[inputs[CK]].output, d = G[inputs[D]].output;
-    uint8_t rn = G[inputs[RN]].output, sn = G[inputs[SN]].output;
-    CPP_Gate &q = G[outputs[Q]], &qn = G[outputs[QN]];
-    uint8_t v = q.output;  // unknown until a clock edge or an async input loads it
-    if (rn == 0) v = 0;
-    else if (sn == 0) v = 1;
-    else if (rn == 2 || sn == 2) v = 2;
-    else if (memory[CK] == 0 && ck == 1) v = memory[D] == 1;
-    n_changed = 0;
-    if (q.output != v) {
-      q.output = v;
-      qn.output = v == 2 ? 2 : !v;
-      changed[n_changed++] = outputs[Q];
-      changed[n_changed++] = outputs[QN];
-    }
+    const uint8_t ck = G[inputs[CK]].output, was = memory[CK];
+    const uint8_t rn = G[inputs[RN]].output, sn = G[inputs[SN]].output;
+    uint8_t &first = memory[D];  // the first latch
+    uint8_t v;                   // the new Q
     memory[CK] = ck;
-    memory[D] = d;
-    memory[RN] = rn;
-    memory[SN] = sn;
+    n_changed = 0;
+    if (rn == 0) v = first = 0;                  // 1. clear
+    else if (sn == 0) v = first = 1;             // 2. set
+    else if (rn == 2 || sn == 2) v = first = 2;  // 3. clear or set unknown
+    else if (ck == 0) {                          // 4. clock low: the first latch follows D, Q holds
+      first = G[inputs[D]].output;
+      return;
+    }
+    else if (ck == 1 && was == 0) v = first == 1;  // 5. rising clock: Q takes the first latch (unknown loads 0)
+    else return;                                 // 6. clock high or unknown: both hold
+    CPP_Gate &q = G[outputs[Q]], &qn = G[outputs[QN]];
+    if (q.output == v) return;
+    q.output = v;
+    qn.output = v == 2 ? 2 : !v;
+    changed[0] = outputs[Q];
+    changed[1] = outputs[QN];
+    n_changed = 2;
   }
 };
 

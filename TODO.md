@@ -4,9 +4,9 @@ Rewritten 2026-12-22, updated 2026-12-31. The scratch scripts and folders named 
 
 ---
 # Open
-**New direction (author, 2026-12-31): everything moves to the 512-row method.** It runs 512 tests at once, one bit per test. `optimize()` is redesigned to serve it. The bitmap sweep is dropped, the 512-row method is far faster. `propagate()` stays: it is the engine of the editor and the reference for every check. `sweep()` stays in `reactor/` as it is (one start sweep in the editor) and gets no more work.
+**New direction (author, 2026-12-31): everything moves to the 512-row method.** It runs 512 tests at once, one bit per test. `optimize()` can stay as it is (section 2). The bitmap sweep is dropped, the 512-row method is far faster. `propagate()` stays: it is the engine of the editor and the reference for every check. `sweep()` stays in `reactor/` as it is (one start sweep in the editor) and gets no more work.
 
-Order of work: **1. 512-row method, 2. `optimize()` for it, 3. judge.** Section 4 can be done at any time. Engine changes go into a scratch build first, then into `reactor/` with the author's approval, then `python tests/run_checks.py`. The to-dos of the old direction are in `research/Sweep_Methods.md` section 24.
+Order of work: **1. 512-row method with the two checks of section 2, then 3. judge.** Section 4 can be done at any time. Engine changes go into a scratch build first, then into `reactor/` with the author's approval, then `python tests/run_checks.py`. The to-dos of the old direction are in `research/Sweep_Methods.md` section 24.
 
 ## 1. 512-row method (START HERE)
 Design, rules and numbers: `research/Design_Notes.md` section 6. The engine chooses the mode, never the user:
@@ -18,7 +18,8 @@ Design, rules and numbers: `research/Design_Notes.md` section 6. The engine choo
 | A test does not settle in waves | that test alone goes to `propagate()` | 1x |
 
 * [ ] **Go through the design with the author**, in small steps, before building.
-* [ ] **Waves in C++.** Suggested first: they handle every circuit and need no order from `optimize()`. Prototypes: `scratch/2026-12-31-rows-macros/rowsm.cpp` (macro flops), `scratch/2026-12-31-rows-latches/rows2.cpp` (hand-built latches).
+  Start from `research/prototypes-512/README.md`: the working prototypes of 2026-12-31 (verifier, direct handoff from the engine, thin JSON), their results and limits.
+* [ ] **Waves in C++.** Suggested first: they handle every circuit and need no order. Prototypes: `scratch/2026-12-31-rows-macros/rowsm.cpp` (macro flops), `scratch/2026-12-31-rows-latches/rows2.cpp` (hand-built latches).
 * [ ] **Sorted sweep** on top, for circuits that pass the clock check (section 2). Waves are its check.
 * [ ] Tests that do not settle: a wave limit, then finish them gate by gate, then `propagate()`. Finishing gate by gate exists only in Python.
 * [ ] Flop logic: use the author's order (clear, set, clock low, rising clock) in both modes, as in `Design_Notes.md` 4.5. The prototype still uses the older one.
@@ -35,14 +36,12 @@ Design, rules and numbers: `research/Design_Notes.md` section 6. The engine choo
 * [ ] Judge the random circuits again with chips in which QN changes after Q, as in hardware (`Failed_Paths.md`, rule 11). The counts of 2026-12-31 used chips where both change together.
 * [ ] The same answers as Icarus on the clocked circuits with macros, in the C++ build.
 
-## 2. `optimize()` for the 512-row method (redesign)
-It no longer has to cut loops or order latches. What the 512-row method needs from it:
-* [ ] **Sorted list:** inputs and Q pins first, then the gates in topological order (every gate after all its inputs). The flops are a separate list, run after the gates. A macro drives its Q pins, and the sort stops at a macro, so a counter is not a loop.
-* [ ] **Leftovers:** report gates that cannot be sorted (a loop without a macro, such as a hand-built latch) -> waves.
-* [ ] **Clock check:** follow every flop's clock pin backwards. If it reaches a Q pin -> waves.
+## 2. `optimize()` for the 512-row method (no redesign needed)
+**Author, 2026-12-31: `optimize()` stays as it is for now.** Checked the same day on `reactor/`: with macro flops today's order is already topological on all 57 real circuits, 0 wires point backwards. The 15 circuits with gate-level flops all have backward wires, 11 combinational ones have none (`scratch/2026-12-31-rows-macros/order_today.py`). So the 512-row code only looks at the finished list:
+* [ ] **Latch check:** one pass over the wires. A wire from a gate stored later -> waves.
+* [ ] **Clock check:** follow every flop's clock pin backwards. If it reaches a Q pin -> waves. Why it is needed: `Design_Notes.md` 6.4, Limitation. Prototype: `scratch/2026-12-31-clock-chain/depth.cpp`. The order cannot show this. Among the 57 circuits only DMA has it, 3 of 2,192 flops.
 * [ ] Clocks gated only by inputs (`clk AND enable`): sorted sweep or waves? Not tested on its own.
-* [ ] Keep the present order for `propagate()` and for the editor's start sweep, so that nothing changes there.
-* [ ] Measure the time `optimize()` takes, and check macros inside user ICs and edits after `optimize()`.
+* [ ] Check macros inside user ICs and edits after `optimize()`.
 * **Optional, later (the research part):** the partition for hand-built flops, latches and clock path in waves, the rest sorted. About 99x of `propagate()` against 39x for waves, 9 real circuits. Latch memories must go to waves (`scratch/2026-12-31-rows-latches/README.md`).
 
 ## 3. Judge (with the web version, built by the author)
@@ -56,7 +55,7 @@ It no longer has to cut loops or order latches. What the 512-row method needs fr
 * [ ] **Judge checking in C++** (now part of `run_rows()`, section 1): one function that runs all test rows and counts the wrong ones. Checking from Python is 39% of the time of a small job, 5% of a large one (`scratch/2026-12-26-arena-judge`). Building circuits without Python objects is a bigger step, to decide after this one.
 
 ## 4. Fixes, at any time
-* [ ] **Simpler DFFSR macro** (author's design, `Design_Notes.md` 4.5). *Author, 2026-12-31: not now, only written down.* Checked again that day: real `propagate()` errors on 4,200 random circuits 24 -> 4 by the delay chips, and transistor-level chips side with `propagate()` in 3 of those 4. 1.04x on 10 real circuits, all of `tests/run_checks.py` passes. Ready to copy: `scratch/2026-12-31-macro-fix/Macro_author_priority.h`. Write the plain `DFF` the same way with the next item.
+* [ ] Add a test for a clear or set that ends together with a rising clock (DFFSR). `tests/run_checks.py` passes with and without the new macro, so it does not cover this.
 * [ ] **Flop macros behave alike:** DFF samples on `ck != 0`, DFFSR on `ck == 1`; DFF keeps an unknown D, DFFSR loads 0. Rerun the 13 Icarus comparisons and tv80 after the change.
 * [ ] The text reader in `tests/src/benchmark_iwls.py` leaves some pins unconnected (`[0:0]` inputs of wb_dma, three nets of DMA). It only runs when the `.json` copy is missing, as in a fresh clone. Use `scripts/iwls_parser.py` there, which is right.
 * [ ] `--rtl` / `--gls` flags on the remaining test scripts, in place of `DARION_GLS_FLOPS`.
@@ -107,7 +106,6 @@ It no longer has to cut loops or order latches. What the 512-row method needs fr
 # Works in scratch, not in the app yet
 Built and tested in a copy.
 * **512-row method** with macro flops and with hand-built flops, both modes (section 1)
-* Simpler DFFSR macro (section 4)
 * Word-level macros: adder, multiplier, ALU, ROM, RAM, register (section 5)
 * No longer planned: bitmap sweep, the gate orders for the sweep, split, truth-table groups (`research/Sweep_Methods.md` section 24)
 
@@ -116,6 +114,7 @@ Built and tested in a copy.
 Newest first in each group. Details: `CHANGELOG.md` (from 2026-12-24), `research/Claims.md`, `research/Design_Notes.md`.
 
 ### App and clocks
+* [x] **Simpler DFFSR macro** in `reactor/Macro.h` (author's design, 2026-12-31, `Design_Notes.md` 4.5)
 * [x] **Same answer in any gate order**, by testing with a reset first (2026-12-25). The engine did not change. Rules for tests and the judge:
   1. Reset first, and again at random moments during the test, many times.
   2. Asynchronous reset: check the outputs while reset is on, without clocking. Synchronous reset: clock while reset is on.

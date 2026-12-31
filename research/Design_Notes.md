@@ -24,7 +24,7 @@ A macro is a native block that stands in for a gate-level subcircuit (kinds so f
 * **Alternative measured and not adopted.** A per-edge `force` byte (in the unused bytes of `Profile`) that ORs into the queue test works equally well but costs 6 to 10% on every circuit, including those without macros. The flags-bit variant tested on the target cost 4 to 8%.
 * **Edge detection and the shift-register race.** Outputs are visible as soon as the macro gate pops. A core detects the clock edge from the current clock value (`memory[CK] == 0 && ck != 0`) and samples D from `memory`, the value at its previous evaluation, so flops clocked by the same edge all sample before any of them changes. With the current D instead, a shift chain matched the gate-level flop in 8 of 16 runs (sweep). Limit: a data change in one wave and the clock edge two or more waves later samples the new data, as in a zero-delay gate-level netlist.
 * **Unknown values and power-up (decided 2026-10-26).** A DFF (no reset pins) starts at 0 on its first evaluation (`q.output == 1`); a DFFSR keeps an unknown Q unknown until a clock edge or an asynchronous input loads it. There is no separate start-up step and the `init` value stored in the circuit files is no longer used by the cores. At the clock edge the DFF core samples D as it is (an unknown D gives an unknown Q); the DFFSR core samples an unknown D as 0 (`memory[D] == 1`). Reasoning: a flop that can be reset is expected to be, while a flop with no reset pins has no other way to get a defined start and so behaves like an FPGA register with a defined initial value. Verified against Icarus on the tv80 Z80 workload (0 of 1,278,872 compared bus bits differ) and on b07, b14, b15, b17, b20, usb_phy, aes_core, wb_dma, mem_ctrl, pci_spoci_ctrl, sasc, spi and i2c. Variants measured and not adopted: starting every unknown Q at 0 (the gate-level flop resolves to 0, as does Verilator by default) leaves the tv80 program correct but 223,618 of 1,278,872 bus bits differ from Icarus from half-cycle 25, because Icarus keeps non-reset flops at `x` until they are clocked; and sampling an unknown D as unknown in DFFSR leaves mem_ctrl with 181 (propagate) and 124 (sweep) mismatches against Icarus, which the `== 1` line avoids (investigated 2026-10-25, cause still open: all mismatches fall on the first vector after the reset phase, on control flops Icarus holds at 1 and Darion at unknown or 0; during the reset phase no gate is unknown although the standard rule gives a known value from its current inputs, and propagate and sweep agree on every named net under the benchmark runner's stimulus). Real hardware powers unreset flops up to arbitrary values, 4-state simulators start them at `x` and Verilator at 0 or random (measured 2026-10-25), so no single start value is the real-world answer and an unknown/zero/random setting remains an option (`TODO.md`). Against Verilator (2-state, every flop starts at 0; state compared from vector 50, `verify_state.py`, propagate and sweep identical, 2026-10-26) the plain-DFF-at-0 rule gives 0 mismatching bits on b07, b14, b15, b17, b20, usb_phy, pci_spoci_ctrl and spi, and 242,517 (sasc), 319 (i2c), 4,968 (aes_core), 1,347,708 (wb_dma), 5,662,016 (mem_ctrl); starting every unknown Q at 0 gives 0 on sasc and i2c and 2,825, 174,524 and 180,000 on aes_core, wb_dma and mem_ctrl. None is exact on those three designs (not investigated; wb_dma has a known uninitialized register).
-* **DFFSR.** RN = 0 resets and wins over SN = 0; otherwise SN = 0 sets; otherwise an unknown RN or SN gives an unknown Q; otherwise a rising clock edge loads D (an unknown D loads 0). Compared with the library cell `DFFSRX1` in Icarus over all 81 combinations of previous Q, RN, SN and D in {0, 1, unknown} (measured 2026-10-25), the macro differs in 18: the cell uses a "possible outcomes" rule for an unknown RN or SN (the result is known if every outcome agrees, for example D = 1 with RN = 1 and an unknown SN gives 1), and gives unknown for an unknown D; the macro gives unknown or 0 there. A version that implemented the cell's rule (75 of 81 equal) was written and removed because no design check depends on it: tv80 and the 13 IWLS designs give identical results with and without it, and the cases only occur briefly at power-up.
+* **DFFSR.** RN = 0 resets and wins over SN = 0; otherwise SN = 0 sets; otherwise an unknown RN or SN gives an unknown Q; otherwise a rising clock edge loads the D stored while the clock was low (an unknown D loads 0). A clear or set also takes over the stored D (4.5, since 2026-12-31). Compared with the library cell `DFFSRX1` in Icarus over all 81 combinations of previous Q, RN, SN and D in {0, 1, unknown} (measured 2026-10-25), the macro differs in 18: the cell uses a "possible outcomes" rule for an unknown RN or SN (the result is known if every outcome agrees, for example D = 1 with RN = 1 and an unknown SN gives 1), and gives unknown for an unknown D; the macro gives unknown or 0 there. A version that implemented the cell's rule (75 of 81 equal) was written and removed because no design check depends on it: tv80 and the 13 IWLS designs give identical results with and without it, and the cases only occur briefly at power-up.
 * **Sort and optimize.** Macro gates are collected during `_topological_sort`; `sync_core` refills the core's locations afterwards. `build_ic` keeps a macro's output pins (retyped to `BUFFER`).
 * **Locations, not pointers, inside the core,** so the gate-vector growth in `Store.get` needs no fix-up.
 * **Timed mode.** The macro gate's delay is 0 (`Global_delay[MACRO]`, arrays sized 13); the dispatch exists in `complete_task`.
@@ -179,7 +179,7 @@ Wire paths are worked out again each time a project opens. Saving them would rem
 * Saved paths must also go into the `LineMap` when opening, so that new wires keep away from them.
 * Wire bundles are a separate design: `Wire_Bundles.md`.
 
-### 4.5 A simpler DFFSR macro (author's design, 2026-12-28; not in `reactor/` yet)
+### 4.5 A simpler DFFSR macro (author's design, 2026-12-28; in `reactor/` since 2026-12-31)
 
 The macro copies the master-slave flip-flop. The remembered D (`memory[D]`) plays the first latch.
 
@@ -190,7 +190,7 @@ The macro copies the master-slave flip-flop. The remembered D (`memory[D]`) play
 | Clock stays high | keeps its value, D is not read | keeps its value |
 | Clear or set on ("hijacker"), any clock | becomes 0 (clear) or 1 (set) | becomes 0 or 1 |
 
-Clear wins over set. Replacement for `DFFSR::eval` in `reactor/Macro.h`:
+Clear wins over set. The first form of `DFFSR::eval`. `reactor/Macro.h` has the same rules written as one list: clear, set, unknown clear or set, clock low, rising clock, otherwise hold.
 
 ```cpp
 void eval(CPP_Gate *G, CPP_Gate *self) noexcept override {
@@ -217,7 +217,7 @@ void eval(CPP_Gate *G, CPP_Gate *self) noexcept override {
 }
 ```
 
-**What it fixes.** Today the macro keeps storing the real D during a clear. If the clear ends in the same wave as a rising edge, Q wrongly takes that D. This is why self-clearing counters fail (`Sweep_Methods.md` 23.2). With this design the first latch holds 0, so Q stays 0.
+**What it fixes.** The old macro kept storing the real D during a clear. If the clear ends in the same wave as a rising edge, Q wrongly takes that D. This is why self-clearing counters fail (`Sweep_Methods.md` 23.2). With this design the first latch holds 0, so Q stays 0.
 
 **Measured in a scratch copy.**
 * Same Q as today's code with the separate clear rule (`Sweep_Methods.md` 23.4), from every reachable state with 0/1 inputs.
@@ -242,7 +242,7 @@ void eval(CPP_Gate *G, CPP_Gate *self) noexcept override {
 
 Files (local): `scratch/2026-12-28-macro-eval/`.
 
-**Checked again, 2026-12-31. Status: written down only, the author decides when it goes into `reactor/`.**
+**Checked again, 2026-12-31. Status: in `reactor/` since that day. All five checks pass; a clear or set that ends together with a rising clock gave the wrong Q before and the right one now.** In the texts and tables of this section, "today" means the macro before this change.
 
 *Where the errors come from.* A gate gets its new output the moment a signal reaches it. A macro is queued and reads all its inputs one wave later, when other signals may have moved on. It then sees a clock edge and a later (or earlier) change of D or RN together. The logic of the flop is not the cause: today's code gives the same answer as the ten-gate flop (`tests/src/DFFSR_gate.json`) wherever that flop has a clear answer. This design protects against the late reading when a clear is involved.
 
@@ -434,13 +434,37 @@ A real error is a value that all random-delay chips contradict. Everything else 
 
 *Open:* only 6 of the 512 tests were compared in the macro runs. Waves differ from the corrected `propagate()` on 21 circuits that are not judged yet. In three circuits the chips contradict both. The chips changed Q and QN at the same instant, which hardware does not (4.5), so the counts can still move.
 
-### 6.5 What `optimize()` has to deliver
-1. The gates in topological order, inputs and Q pins first.
-2. The flops as a separate list.
-3. The gates it could not sort.
-4. Whether a flop's clock reaches back to a Q pin.
+**Limitation: the bit-parallel sweep (called sorted sweep here) can be wrong when a flop clocks another flop.** It has nothing to do with loops or with the gate order. The sweep gives logic no delay, so a flop whose clock arrives late can already see new data that in a real circuit is still on its way.
 
-No loop cutting, no latch ordering, no distance from the clock, no clock marked by the student.
+*Example.* `clk` clocks A and B, B clocks C, C clocks E, and E's D comes from A through a row of gates. With 8 or more gates in the row, E must take the old value; the sweep gives it the new one.
+
+| Clock of E passes through | Gates before E | Sweep | Chips (Icarus, 10-gate flops, random delays) that agree with `propagate()` / with the sweep |
+|---|---|---|---|
+| 1 flop | 2 to 32 | right | 30 / 30 of 30 |
+| 2 flops | 8 to 32 | **wrong** | **30 / 0** of 30 |
+| 3 flops | 16 to 32 | **wrong** | **30 / 0** of 30 |
+
+A sweep written again from zero and the C++ prototype fail in the same cases. With only a few gates in the row the chips disagree with each other: a race, no right answer. Waves are right wherever the chips agree.
+
+*How often.* The 4,200 random circuits of the table above, by the longest clock path:
+
+| Clocks pass through at most | Circuits | Real errors of the sweep |
+|---|---|---|
+| 0 flops (clock from an input, gates allowed) | 383 | 0 |
+| 1 flop, clear from an input | 1,786 | 0 |
+| 1 flop, circuit clears itself | 352 | 7 |
+| 2 or more flops | 1,679 | 17 |
+
+A clear that comes from a flop is one more flop delay, like one more clock step. Plain ripple counters are right in the sweep (300 of 300), because each D comes from the flop's own QN and cannot change before its clock.
+
+*Rule:* any clock pin that reaches back to a flop or RAM output -> waves. Allowing one flop was tried and is not safe by itself (the 7 above). It would need a second condition, that no clear or set comes from a flop. Not worth it now: 1 of 57 real circuits has such a clock. Files (local): `scratch/2026-12-31-clock-chain/`.
+
+### 6.5 What is needed from `optimize()`: nothing new
+Today's `optimize('sweep')` already gives a topological order when the flops are macros: 0 backward wires on 57 real circuits (checked 2026-12-31). The 512-row code makes two checks on the finished list:
+1. **Latch:** a wire from a gate stored at or after its reader. All 15 circuits with gate-level flops have such wires, 11 combinational ones have none.
+2. **Clock:** a flop's clock pin that reaches back to a Q pin. The order cannot show this, because such a circuit sorts without a problem. 1 of the 57 circuits has it (DMA, 3 of 2,192 flops). The check is one walk back from the clock pins that visits every gate at most once: 0.33 ms on vga_lcd (289,919 gates, 17,079 flops), 0.05 ms on b17, once per circuit.
+
+Either one -> waves. No loop cutting, no latch ordering, no clock marked by the student.
 
 ### 6.6 Limits and open decisions
 * Only 0 and 1, no unknown. No timing, no editing.
