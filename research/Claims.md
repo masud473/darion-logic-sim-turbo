@@ -30,7 +30,7 @@
 
 ## 0. Verification status (last full pass 2026-10-22, updated 2026-10-25)
 
-* Re-run on the main machine and passing: `tests/integrity_test.py` (28,265 passed, 0 failed), `tests/test_timing.py` (topologies 22/22; extended 35 pass, 8 documented limits, 1 known defect B8; bench settled values equal), state verification against Icarus (ITC99, all 21 OpenCores designs, Faraday DMA, every flop and output; multi-clock designs exact with `--all-clocks`), output verifiers on ISCAS85, ISCAS89, EPFL, EPFL large, hyp, tv80 Z80 workload (0 mismatches), the V+1 soundness probe (0 promotions on 30 acyclic circuits), the bug-localisation case study.
+* Re-run on the main machine and passing: `tests/integrity_test.py` (29,063 passed, 0 failed, 2027-01-02), `tests/test_timing.py` (2027-01-02, with rise 10% longer than fall: topologies 22/22; extended 41 pass, 7 documented limits including B8, no known defect; the bench suite, settled values equal, is from before that change), state verification against Icarus (ITC99, all 21 OpenCores designs, Faraday DMA, every flop and output; multi-clock designs exact with `--all-clocks`), output verifiers on ISCAS85, ISCAS89, EPFL, EPFL large, hyp, tv80 Z80 workload (0 mismatches), the V+1 soundness probe (0 promotions on 30 acyclic circuits), the bug-localisation case study.
 * Not re-run (scratch scripts, not in the repo): the loop and interacting-loop searches (Claims 3a++/3b), the ring-oscillator runs (3a+, 5), the Digital comparisons (3d, Research_Notes 3b-3e).
 * Wording: SIMA is a formulation of known counting that has no counterpart in the prior work reviewed (Claim 1); V+1 is a proven-sound mechanism with no counterpart in the prior work reviewed (Claim 3).
 

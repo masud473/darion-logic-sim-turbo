@@ -44,7 +44,7 @@ KIND_NAME = {AND: "AND", NAND: "NAND", OR: "OR", NOR: "NOR", XOR: "XOR", XNOR: "
 NARY = (AND, NAND, OR, NOR, XOR, XNOR)
 SINGLE = (BUF, NOT)
 
-# ---- the documented delay model: d = G[type] + FI[type]*fan_in + FO[type]*fan_out ----
+# ---- the documented delay model: d = G[type] + FI[type]*fan_in + FO[type]*fan_out for an edge to 0, d + d // 10 (up) for an edge to 1 ----
 G_DELAY = {AND: 45, NAND: 23, OR: 25, NOR: 0, XOR: 1, XNOR: 1, BUF: 52, NOT: 21, PIN_IN: 0, VAR: 0, PIN_OUT: 0}   # ps, from GSCLib 3.0
 FI_DELAY = {AND: 4, NAND: 4, OR: 16, NOR: 19, XOR: 30, XNOR: 30}
 FO_DELAY = {AND: 12, NAND: 12, OR: 12, NOR: 12, XOR: 14, XNOR: 14, BUF: 6, NOT: 12, PIN_IN: 12, PIN_OUT: 12}
@@ -52,6 +52,11 @@ FO_DELAY = {AND: 12, NAND: 12, OR: 12, NOR: 12, XOR: 14, XNOR: 14, BUF: 6, NOT: 
 
 def spec_delay(kind, fanin, fanout):
     return G_DELAY[kind] + FI_DELAY.get(kind, 0) * fanin + FO_DELAY.get(kind, 0) * fanout
+
+
+def up(d):
+    """delay of an edge to 1 (an edge to 0 takes d)"""
+    return d + d // 10
 
 
 def logic_eval(kind, ins):
@@ -184,7 +189,7 @@ class RefSim:
                 if self.pending.get(tg) == T or self.commit_t.get(tg) == T:
                     self.ties.append((T, tg))
                 self.out[tg] = new
-                ct = T + self.delay[tg]
+                ct = T + (up(self.delay[tg]) if new == 1 else self.delay[tg])
                 self.clock[tg] = ct
                 self.pending[tg] = ct
                 heapq.heappush(heap, (ct, tg))
@@ -369,39 +374,38 @@ def sta_arrival(nodes):
     """Latest commit time of each node if every input toggles at t=0 (DAG only)."""
     delay = node_delays(nodes)
     n = len(nodes)
-    arr = [None] * n
-    state = [0] * n
-
-    def visit(i):
-        stack = [i]
+    arr = [None] * n          # (latest edge to 1, latest edge to 0)
+    for root in range(n):
+        stack, open_ = [root], set()
         while stack:
             u = stack[-1]
             if arr[u] is not None:
                 stack.pop()
                 continue
             k, s = nodes[u]
-            if k == VAR:
-                arr[u] = 0
-                stack.pop()
-                continue
-            pend = [x for x in s if x >= 0 and arr[x] is None]
-            if pend:
-                if state[u] == 1:
+            s = [x for x in s if x >= 0]
+            pend = [x for x in s if arr[x] is None]
+            if k != VAR and pend:
+                if u in open_:
                     raise ValueError("combinational loop")
-                state[u] = 1
+                open_.add(u)
                 stack.extend(pend)
-            else:
-                arr[u] = max([arr[x] for x in s if x >= 0] + [0]) + delay[u]
-                stack.pop()
+                continue
+            r, f = max([arr[x][0] for x in s] + [0]), max([arr[x][1] for x in s] + [0])
+            if k in (NAND, NOR, NOT):
+                r, f = f, r
+            elif k in (XOR, XNOR):
+                r = f = max(r, f)
+            arr[u] = (0, 0) if k == VAR else (r + up(delay[u]), f + delay[u])
+            stack.pop()
+    return [max(x) for x in arr]
 
-    for i in range(n):
-        visit(i)
-    return arr
 
-
-def arrival_from(nodes, src):
+def arrival_from(nodes, src, rising=False):
     """Latest commit time of each node when only `src` toggles at t=0 (None = not reachable)."""
     delay = node_delays(nodes)
+    if rising:   # every gate on the way goes to 1
+        delay = [up(d) for d in delay]
     fo = fanout_lists(nodes)
     arr = {src: 0}
     order = []
@@ -453,7 +457,7 @@ def icarus_trace(nodes, init_vars, stimulus, tail=0, base=0, observe=None, stric
         if k == VAR:
             continue
         args = ", ".join([f"n{i}"] + [f"n{x}" for x in s])
-        lines.append(f"  {_VPRIM[k]} #({delays[i]}) g{i}({args});")
+        lines.append(f"  {_VPRIM[k]} #({up(delays[i])}, {delays[i]}) g{i}({args});")
     watch = range(len(nodes)) if observe is None else observe
     for i in watch:
         lines.append(f'  always @(n{i}) $display("E %0d %0d %b", $time, {i}, n{i});')

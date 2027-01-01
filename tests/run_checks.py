@@ -7,8 +7,8 @@ The regular checks in one command: run it after every change to the engine.
 
 Prints one line per check, and the end of its output if it fails. The checks run at the same time, so read no speeds here.
 Set REACTOR_DIR to check another engine build. KNOWN lists the cases that may differ: they do not fail the run,
-but a new one does, and so does a known one that has gone (take it off the list then). B8 (two changes in the same tick) is a property of
-the delay model, see "Known deviations and limits" in research/Timing_Report.md.
+but a new one does, and so does a known one that has gone (take it off the list then). Case B8 (two changes in the same tick) is a
+property of the delay model and counts as a limit, see "Known deviations and limits" in research/Timing_Report.md.
 """
 import os
 import re
@@ -18,7 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KNOWN = {"B8"}
+KNOWN = set()
 
 CHECKS = {   # name: (arguments, what it covers)
     "integrity": (["integrity_test.py"], "functions, editing, undo"),

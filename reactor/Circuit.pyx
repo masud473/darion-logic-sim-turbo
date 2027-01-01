@@ -53,6 +53,8 @@ cdef class Circuit:
         # Fitted to the GSCLib 3.0 tables (180 nm, typical): mean of rise and fall, 8.2 fF per reader, 59 ps input slope, fan-out 1 to 8.
         # Not in the library, so assumed: AND above 2 inputs (NAND's slope), XOR above 2 inputs, XNOR (same as XOR), IC pins (12 ps per reader).
         # Index:      0(AND), 1(NAND), 2(OR), 3(NOR), 4(XOR), 5(XNOR), 6(BUF), 7(NOT), 8(PIN_IN), 9(VAR), 10(PIN_OUT), 11(IC), 12(MACRO)
+        # A gate going to 1 takes 10% longer than one going to 0: with equal times a pulse going round a loop keeps its width
+        # and never dies, so loops that have a stable state could run for ever.
         # A macro gate runs its core at the time its input changed (delay 0); the outputs it writes carry their own delay.
         g_delay[:] =  [45,    23,      25,    0,      1,      1,       52,     21,     0,         0,      0,           0,      0]
         fi_delay[:] = [4,     4,       16,    19,     30,     30,      0,      0,      0,         0,      0,           0,      0]
@@ -1343,7 +1345,7 @@ cdef class Circuit:
         cdef Profile* profile
         cdef Profile* end
         cdef uint8_t target_output, new_output, curr_logic
-        cdef unsigned long long next_time, calc_time
+        cdef unsigned long long next_time, calc_time, delay
         cdef int target_loc
         cdef CPP_Gate* self_info
         cdef CPP_Gate* target
@@ -1380,7 +1382,9 @@ cdef class Circuit:
             for k in range(m.n_changed):
                 target_loc = m.changed[k]
                 target = &gate_infolist[target_loc]
-                calc_time = self.Global_Clock + self.Global_delay[target.type] + (self.FanIn_delay[target.type] * target.reserved) + (self.FanOut_delay[target.type] * target.hitlist.size)
+                delay = self.Global_delay[target.type] + (self.FanIn_delay[target.type] * target.reserved) + (self.FanOut_delay[target.type] * target.hitlist.size)
+                delay += (delay // 10) * (target.output == HIGH)
+                calc_time = self.Global_Clock + delay
                 gate_clocks[target_loc] = calc_time
                 self.time_queue.push(Task(target_loc, calc_time))
             return
@@ -1399,7 +1403,9 @@ cdef class Circuit:
                 target.output = UNKNOWN
             if target_output != target.output:
                 target_loc = <int>(profile.target - gate_infolist)
-                calc_time = self.Global_Clock + self.Global_delay[target.type] + (self.FanIn_delay[target.type] * target.reserved) + (self.FanOut_delay[target.type] * target.hitlist.size)
+                delay = self.Global_delay[target.type] + (self.FanIn_delay[target.type] * target.reserved) + (self.FanOut_delay[target.type] * target.hitlist.size)
+                delay += (delay // 10) * (target.output == HIGH)
+                calc_time = self.Global_Clock + delay
                 gate_clocks[target_loc] = calc_time
                 self.time_queue.push(Task(target_loc, calc_time))
             profile.logic = curr_logic
@@ -1435,7 +1441,7 @@ cdef class Circuit:
         cdef CPP_Gate* target
         cdef MacroCore* m
         cdef int i, k, loc
-        cdef unsigned long long calc_time
+        cdef unsigned long long calc_time, delay
 
         cdef CPP_Gate* gate_infolist = self.gate_infolist.data()            
         while end_point > 0:
@@ -1487,7 +1493,9 @@ cdef class Circuit:
                     self_info = read_queue[i]
                     loc = <int>(read_queue[i] - gate_infolist)
                     self_info.flags &= ~FLAG_MARK
-                    calc_time = self.Global_Clock + self.Global_delay[self_info.type] + (self.FanIn_delay[self_info.type] * self_info.reserved) + (self.FanOut_delay[self_info.type] * self_info.hitlist.size)
+                    delay = self.Global_delay[self_info.type] + (self.FanIn_delay[self_info.type] * self_info.reserved) + (self.FanOut_delay[self_info.type] * self_info.hitlist.size)
+                    delay += (delay // 10) * (self_info.output == HIGH)
+                    calc_time = self.Global_Clock + delay
                     self.gate_clocks[loc] = calc_time
                     self.time_queue.push(Task(loc, calc_time))
                 with gil:
