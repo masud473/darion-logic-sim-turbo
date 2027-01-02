@@ -3,6 +3,15 @@
 What changed, newest first. Each entry also says what was left out on purpose and what is still open.
 Open work is in `TODO.md`. Changes before 2026-12-24 are only in the git history.
 
+## 2027-01-02: Timed mode, a rise takes 10% longer than a fall; research audit
+
+In timed mode a gate going to 1 now takes 10% longer than one going to 0 (commit 78dad4c). Two gates with exactly equal delays could keep a latch flipping for ever; with the difference it settles. In 5,634 circuits handed over to timed mode, cases where every simulated chip settles but the engine did not: 33 of 183 before, 0 after.
+
+The research texts were checked line by line against the stored data, today's code and the sources, and corrected: `research/Audit.md`.
+
+### Not done
+- Timed-mode numbers in `research/Sweep_Methods.md` 21-23 are from before this change and were not repeated.
+
 ## 2026-12-31: Clear and set take over the whole DFFSR
 
 The DFFSR macro now works like a master-slave flip-flop: the first stage follows D only while the clock is low, and a clear or set takes over both stages. Before, a clear that ended together with a rising clock let Q take D, which broke some self-clearing counters. Measured in a scratch copy: real errors of `propagate` on 4,200 random circuits 24 before, 4 after, and 1.04x speed on 10 circuits with macros. All of `tests/run_checks.py` passes. Design: `research/Design_Notes.md` 4.5.

@@ -26,7 +26,7 @@ Pin every timing run to one core (`taskset -c 2`), run nothing else at the same 
 | `verify_state.py <circuit>` | every flop and output against Icarus/Verilator over long runs (`--all-clocks`, `--gls-flops`, `--workload tv80`, `--case-study`) |
 | **`run_checks.py`** | **the regular checks in one command (about 20 s): integrity, timing, RISC-V, tv80. Run it after every engine change** |
 | `riscv_test.py` | six programs on six gate-level RISC-V systems (63k-76k gates) against an emulator, in propagate and sweep; `--icarus` adds Icarus. The netlists are generated on the first run (`src/riscv_soc.py`, programs in `src/riscv_programs.py`) |
-| `integrity_test.py` | functional and stress suite (28,265 tests, including macro flops, connect and edits after `optimize()`) |
+| `integrity_test.py` | functional and stress suite (29,063 tests, including macro flops, connect and edits after `optimize()`) |
 | `test_timing.py --suite topologies\|extended\|bench` (with `timing_lib.py`) | delay-model suite |
 | `ablation_eval.py` | SIMA against `switch(type)`, UI-queue cost, API latency, netlist export, `--layouts` (mode against sort order) |
 | `ablation_layout.cpp` | standalone C++ layout harness (variants a to g; options in its header) |
@@ -45,7 +45,7 @@ Pin every timing run to one core (`taskset -c 2`), run nothing else at the same 
 
 ## Where results go
 
-Generated reports land in `tests/test_result/` (git-ignored). Reports worth keeping are copied to `Benchmark/` (`master_test.md`, `9700X.md`, `5675U.md`, `perf/Cache_data.md`); the numbers behind each claim are in `research/Claims.md`.
+Generated reports land in `tests/test_result/` (git-ignored). Reports worth keeping are copied to `Benchmark/` (`master_test.md`, `9700X.md`, `perf/Cache_data.md`; the laptop reports are in git history, `git show c055de2:Benchmark/5675U/...`); the numbers behind each claim are in `research/Claims.md`.
 
 ## Unknown (X) bits in Icarus
 

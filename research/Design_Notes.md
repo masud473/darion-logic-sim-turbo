@@ -6,7 +6,7 @@ Design decisions and the measurements behind them. Numbers are in `Claims.md` an
 
 ## 1. Macros (in `reactor/`)
 
-A macro is a native block that stands in for a gate-level subcircuit (kinds so far: `dff`, `dffsr`). It reduces size (a gate-level DFF is 10 gates), gives glitch-free evaluation, and keeps every state readable through the API. Measured: macro flops against gate-level flops make rx-prop about 1.5 to 1.7x faster per suite (ISCAS89 1.58 to 1.82x), with 0 mismatches against Icarus on all suites.
+A macro is a native block that stands in for a gate-level subcircuit (kinds so far: `dff`, `dffsr`). It reduces size (a gate-level DFF is 10 gates), gives glitch-free evaluation, and keeps every state readable through the API. Measured: macro flops against gate-level flops make rx-prop 1.37x (ITC99) to 1.63x (ISCAS89) faster by suite, with 0 mismatches against Icarus on all suites.
 
 **Pieces**
 
@@ -148,7 +148,7 @@ The X bits that did not change are either the same for every start, where Icarus
 
 ## 4. Designs for open work (moved word for word from `TODO.md`, 2026-12-22)
 
-The current task is in section 6. The earlier one (`optimize()`, loop detection, bitmap sweep; `Sweep_Methods.md` section 18) was closed on 2026-12-31.
+Many tests at once (for later, after the paper) is in section 6. The earlier one (`optimize()`, loop detection, bitmap sweep; `Sweep_Methods.md` section 18) was closed on 2026-12-31.
 
 ### 4.1 High-impedance values
 
@@ -158,6 +158,7 @@ The current task is in section 6. The earlier one (`optimize()`, loop detection,
 
 ### 4.2 Macros
 
+* **What word-level macros gave (2026-12-30, scratch copy of the C++ engine):** `propagate()` with adder, multiplier, ALU, mux, select, decoder, ROM, RAM and register as macros, against the same circuit from gates: 15.0x on a 4-bit computer, 15.3x on an 8-bit one, 4.9x to 49x on multiply-accumulate circuits. One-bit modules gave little (Python engine: 1.06x on the 8-bit computer). On 54,144 random designs the macro order with registers last was wrong on 0, sorting registers like ordinary macros on 3,679. Limits: answers from our own integer model, small circuits, one machine. Files (local): `scratch/2026-12-30-modules/`.
 * Memory macros: ROM (combinational read), RAM (synchronous write, combinational read), image loader, circuit-file save and load of the contents, peek/poke/dump API, parameterized width and depth. Decide how the combinational read settles (address bits arrive in different waves).
 * Combinational macros need sort support: a macro gate has no outgoing edges and its output pins are roots, so `optimize()` cannot place consumers after it. The sort should treat input-to-output-pin as a dependency for combinational kinds.
 * Power-up setting for macros (optional): the rule is now "a DFF starts at 0, a DFFSR stays unknown until a clock edge or an async input loads it" (`Design_Notes.md` section 1; the stored `init` value is unused and could be removed from the format). A circuit setting (unknown, zero, or random with a seed) would let Verilator-like and silicon-like starts be compared on the same netlist; a seed sweep shows whether a design depends on unreset power-up state (candidate: the tv80 workload, whose cycle trace differs between the unknown and the zero start while its program result is the same). Measured against Verilator on 13 designs (`Design_Notes.md` section 1): the zero start matches it better (sasc and i2c exact, wb_dma and mem_ctrl 8x and 31x fewer mismatching bits) and the unknown start matches Icarus (and tv80); a setting would let each oracle be compared in its own mode. Find why aes_core, wb_dma and mem_ctrl still differ from Verilator with a zero start. Also check whether the old disagreement between the tv80 Verilator testbench and Icarus is the 2-state start. Add `verify_state.py --workload tv80` to the regular checks, since the integrity suite does not run it.
@@ -238,7 +239,7 @@ void eval(CPP_Gate *G, CPP_Gate *self) noexcept override {
 * **Do not make Q unknown when the clock is unknown.** Four integrity tests want a flop to keep its value while its clock wire is cut.
 * **Do not store an unknown D as unknown yet.** A version that follows the exact 0-or-1 table was right by itself, but changed 5 of 10 real circuits: gates evaluate from their known inputs (4.3), so an unknown Q becomes made-up values behind the next gate. mem_ctrl is one of the five (4.2).
 
-**Limits.** With clear ending in the same step as a rising edge and D = 1, gate-level flops have no single answer: the 9-gate one never settles and `DFFSR_gate` takes D. Staying cleared is a choice. The wrong values of `propagate()` on long gated clocks are a separate problem and need "Q waits" (`Sweep_Methods.md` 23.3, 23.4). The plain `DFF` is not rewritten.
+**Limits.** With clear ending in the same step as a rising edge and D = 1, gate-level flops have no single answer: the 9-gate one never settles and `DFFSR_gate` takes D. Staying cleared is a choice. The wrong values of `propagate()` on long gated clocks are a separate problem. "Q waits" (`Sweep_Methods.md` 23.3, 23.4) is one idea for it, still open: it has not been judged with chips built from gate-level flops. The plain `DFF` is not rewritten.
 
 Files (local): `scratch/2026-12-28-macro-eval/`.
 
@@ -420,17 +421,21 @@ One core, packing of the inputs included, against `propagate()`:
 | 120 small random circuits, macro flops | 58x | 57x |
 | 9 real circuits, hand-built flops | 99x (partition, see 6.6) | 39x |
 
-Without packing, the small circuits reach 370x and 334x. The comparison is with our own engine. A fair one with Verilator and with other simulators that run many tests at once is still to be made.
+Without packing, the small circuits reach 370x and 334x. How the 58x / 57x row was calculated is not written down; recompute it before using it. The comparison is with our own engine.
+
+**Against Verilator (78 circuits, 512 separate short tests, one core, macro flops; `scratch/2026-12-31-head-to-head/`).** Above 20,000 gates the sorted sweep is 91x faster than normal Verilator and waves 2.26x. Verilator written by hand with 512-bit wires is about 3x faster than our sweep, but it must be compiled per circuit and catches up only after at least 2 x 10^8 test cycles. For one long test our method is 5.6-7.6x slower than Verilator. Say all three sentences together, never the 91x alone. Other simulators that run many tests at once are still to be compared.
 
 ### 6.4 Accuracy
 | Circuits | Sorted sweep | Waves |
 |---|---|---|
 | 10 real circuits with macros, against `propagate()` | 0 wrong gates | 0 wrong gates (5 circuits) |
 | 383 random circuits, all flops on the input clock | 0 different | 0 real errors |
-| 3,817 random circuits, flops clock flops | 24 with real errors | 0 real errors |
-| 205,264 generated circuits with hand-built flops, known answers | 0 real errors (partition) | 0 real errors |
+| 3,817 random circuits, flops clock flops | 24 with real errors | 0 real errors with ideal one-gate flops in the chips |
+| 11,480 random circuits, flop-made clocks or self-clearing; chips with flops of 6 NANDs (2027-01-01) | not judged | **198 wrong at gate delays 1-2, 62 at 1-3** (`propagate()`: 114 and 0, flop macro; 0 with flops built from gates, `Failed_Paths.md`) |
+| 205,264 generated circuits with hand-built flops, known answers | 0 real errors (partition, run on 77,693 of them) | 0 real errors |
+| Random circuits of the same run | 15 real errors (partition) | 1 real error |
 
-A real error is a value that all random-delay chips contradict. Everything else that differed was a race.
+A real error is a value that all random-delay chips contradict. Everything else that differed was a race. **The count depends on the chip:** with a normal clock from an input nothing ever differed; where a flop makes a clock, chips with one-gate flops and chips with 6-NAND flops give different counts. Always say which chip was used.
 
 *Open:* only 6 of the 512 tests were compared in the macro runs. Waves differ from the corrected `propagate()` on 21 circuits that are not judged yet. In three circuits the chips contradict both. The chips changed Q and QN at the same instant, which hardware does not (4.5), so the counts can still move.
 
@@ -459,6 +464,34 @@ A clear that comes from a flop is one more flop delay, like one more clock step.
 
 *Rule:* any clock pin that reaches back to a flop or RAM output -> waves. Allowing one flop was tried and is not safe by itself (the 7 above). It would need a second condition, that no clear or set comes from a flop. Not worth it now: 1 of 57 real circuits has such a clock. Files (local): `scratch/2026-12-31-clock-chain/`.
 
+### 6.4b Newer results, not yet in the plan above (2027-01-01, scratch)
+For later; nothing of this is built. One computer, small random circuits for the accuracy.
+* **Waves first, then one sweep (the author's idea; set aside by the author on 2027-01-02 as outdated, because it breaks on flops built from gates. Next idea: 6.6, loops in waves and the rest sorted, much later).** Waves run only until no changed signal can reach a clock, clear or set pin; then one sorted sweep finishes. Same answers as full waves on all 14,560 random circuits (Python model). On 57 real circuits with macro flops it takes 1.47x the time of the plain sweep, full waves take 7.1x. DMA: 1.19 ms against 2.15 ms. It has the same errors as waves (6.4). A fixed number of waves is not safe.
+* **Hand-built flops among macro flops:** the gates in loops must be marked like clock pins. Without the mark 679 and 863 real errors on 1,400 circuits each, with it 0 and 1.
+* **Longer rows** (one core, random inputs, every gate of every test checked, 0 wrong; table: `research/data/row_length.csv`). Tests per second against 64 tests at once, geometric mean:
+
+| Tests at once | 128 | 256 | 512 | 1,024 | 2,048 | 4,096 | 8,192 | 16,384 | 32,768 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Waves, 46 circuits | 1.9x | 3.8x | 7.1x | 10.9x | 15.6x | 18.7x | **20.1x** | 18.9x | 17.7x |
+| Plain sweep, 31 circuits without flops | 2.2x | 4.3x | 7.3x | 10.5x | **12.3x** | 11.6x | 9.6x | 7.8x | 6.8x |
+
+  Over 512 the computer still works on 512 bits at a time; the gain comes from doing more tests each time a gate is visited. 4,096 beats 512 on all 46 circuits with waves (1.1x to 4.1x, middle 2.8x). Of the 10 circuits above 30,000 gates, 8 are best at 2,048 or 4,096 (`square` and `hyp` at 8,192): longer rows mostly no longer fit in the 32 MB cache.
+* **How close waves come to the sweep** (added 2027-01-02, from the same table; time of waves / time of the plain sweep, geometric mean). On circuits without flops, 30 that ran at every length:
+
+| Tests at once | 64 | 512 | 2,048 | 4,096 | 8,192 | 16,384 | 32,768 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Waves / sweep | 58 | 54 | 43 | 34 | 26 | 22 | 21 |
+| Gate runs per gate (sweep: 1) | 9.6 | 11.3 | 11.9 | 12.2 | 12.4 | 12.5 | 12.7 |
+| Cost of one gate run / sweep | 6.0 | 4.8 | 3.6 | 2.8 | 2.1 | 1.8 | 1.6 |
+
+  Each at its own best length, 31 circuits: 36, from 2.5 (`c17`) to 4,011 (`sqrt`); waves win on none. ISCAS-85 15, EPFL 60. Longer rows make one gate run nearly as cheap as in the sweep, but not the number of runs, and that is what is left. The gap also closes because the sweep gets slower above 2,048. Inputs are random, so almost everything changes: the worst case for waves. On 57 real clocked circuits with macro flops, 512 tests, waves take 7.1 times and waves first, then one sweep 1.47 times the plain sweep.
+* **How much of a gate run is useful.** Tests in which an input of the gate really changed, ISCAS-89 with gate-built flops: 20 of 64 (31%), 37 of 128, 69 of 256, 130 of 512 (25%). The share falls slowly, so each doubling brings about 1.9x more useful work. ISCAS-85 27% and EPFL 18% at 512.
+* **Against Verilator, clocked circuits with gate-built flops** (15 ISCAS-89, Verilator with real flops, one test at a time, one core): 512-test waves give 2.7x its tests per second (13 of 15 circuits). With 4,096 about 7.6x, combined from two separate runs. The checking of outputs and Verilator's build time are not in these numbers. Verilator rewritten by hand with wide wires was not run on this set; on others it beats us (6.3). On loop-free circuits a sweep is far better than waves (29x on ISCAS-85 and 85x on EPFL, 64 tests).
+* **How many tests when several cores work:** the largest batch whose values, over all copies, fill at most 80% of the shared cache. 0.993 of the best speed on average on 8 circuits, worst 0.87; always 512 reached 0.885 and 0.26.
+* **Narrower registers:** 128, 256 and 512 bits against 64: sweep 1.61x, 2.58x, 3.29x; waves 1.06x, 1.38x, 1.56x.
+
+Folders: `scratch/2027-01-01-macro-order/` (raw result files lost in a crash, numbers from its README: rerun before a paper uses them) and `2027-01-01-all-rows/`.
+
 ### 6.5 What is needed from `optimize()`: nothing new
 Today's `optimize('sweep')` already gives a topological order when the flops are macros: 0 backward wires on 57 real circuits (checked 2026-12-31). The 512-row code makes two checks on the finished list:
 1. **Latch:** a wire from a gate stored at or after its reader. All 15 circuits with gate-level flops have such wires, 11 combinational ones have none.
@@ -471,6 +504,6 @@ Either one -> waves. No loop cutting, no latch ordering, no clock marked by the 
 * RAM: every test has its own address, so 512 memories and a lookup per test.
 * Machines without AVX-512 need a narrower version (256 or 64 tests).
 * Order of building, suggested and not decided: waves first, because they handle every circuit, then the sorted sweep with waves as its check.
-* Optional, the research part: a partition for hand-built flops, latches and clock path in waves and the rest sorted.
+* Optional, the research part, **much later (author, 2027-01-02)**: a partition for hand-built flops. The loops (latches) and the clock path run in waves, the combinational rest in one sweep, repeated until nothing changes. First results: 99x of `propagate()` against 39x for waves (9 real circuits). Still wrong on memories made of latches and when a flop makes a clock (`scratch/2026-12-31-rows-latches/README.md`).
 
 Files (local): `scratch/2026-12-31-rows-macros/`, `scratch/2026-12-31-rows-latches/`, `scratch/2026-12-31-gpu/`.

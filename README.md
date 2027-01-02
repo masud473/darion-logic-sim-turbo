@@ -7,7 +7,7 @@ Darion Logic Sim is a Python-based digital logic simulator featuring a PySide6 v
 ## Features
 
 - Extremely fast circuit simulation using precompiled Cython backend.
-- Exact for its delay model (load-dependent propagation delay, self-oscillation), but not calibrated to a cell library; see `research/Timing_Report.md`.
+- Exact for its delay model (load-dependent propagation delay, self-oscillation), with single-gate delays fitted to a cell library but whole paths not calibrated; see `research/Timing_Report.md`.
 - Minimal but powerful and customizable user interface.
 - Circuit building experience is made to be as smooth and unobtrusive as possible with QoL features.
 - For wiring components, pin-to-pin approach is used instead of manual path-drawing for a smoother design experience. Created wires will path-find to maintain a clean layout without clutter.
@@ -38,7 +38,7 @@ env\Scripts\activate.bat
 pip install pyside6 setuptools cython psutil orjson aioconsole
 ```
 
-**3. Build the Cython Reactor (Optional):** The pure Python engine runs out of the box. The high-performance Reactor requires C++ compilation via Cython.
+**3. Build the Cython Reactor:** The window needs it. It requires C++ compilation via Cython. Without it only the older pure Python engine works, from the command line (`python tests/CLI.py --engine`).
 
 ```bash
 # Linux / macOS
@@ -56,7 +56,7 @@ scripts\build.bat
 python main.py
 ```
 
-**Command Line Interface (CLI):** Run the simulator in a headless state. Upon starting, you can select which backend to use.
+**Command Line Interface (CLI):** Run the simulator in a headless state. Add `--engine` to use the pure Python engine.
 
 ```bash
 python tests/CLI.py
@@ -104,7 +104,7 @@ This makes an evaluation O(1), whatever the number of inputs. It also avoids a c
 
 Variables or inputs can be turned into clocks, each with its own start, HIGH and LOW delay (at least 1). The simulator uses a dedicated Task object that wraps gates (or gate locations) into delayed tasks, which execute when their time is up.
 
-The entire system relies on a priority queue for artificial timing, trying to navigate real-world nanosecond delays. The discrete event simulation system allows users to tweak timings at precise values, modifying clock pulses to see how pulse width solves race conditions.
+The entire system relies on a priority queue for artificial timing, with delays in picoseconds. The discrete event simulation system allows users to tweak timings at precise values, modifying clock pulses to see how pulse width solves race conditions.
 
 **Real-World Glitches & Delays**
 
@@ -114,9 +114,9 @@ Every gate adds its own propagation delay relative to its input. This helps show
 
 **Oscillations**
 
-Handling oscillations was one of the most complex challenges of the project. While traditional simulators simply count up to a static limit before throwing a warning (which is inefficient), this simulator uses a dynamic counter to detect oscillations much earlier. It propagates the simulation in batches so the system can display the oscillation to the user without hanging or crashing.
+Handling oscillations was one of the most complex challenges of the project. While traditional simulators simply count up to a static limit before throwing a warning (which can be wrong for a very large circuit), this simulator uses a limit that grows with the circuit. Reaching it is not an error: the simulation goes on with real gate delays. It propagates the simulation in batches so the system can display the oscillation to the user without hanging or crashing.
 
-The dynamic counter works on the theory of pigeon hole principal, propagation occurs in waves so the maximum amount of wave(depth) is the total number of gates + 1, which can be understood by imagining a chain of not gates and then also a xor-gate connected to itself(the +1 comes from this).
+The limit rests on the pigeonhole principle. Changes travel in waves, and in a circuit without loops a change can pass each gate at most once. So more waves than gates means that a loop was travelled. The limit is the number of gates + 1 for circuits without loops and twice the number of gates by default, because latches can need more waves before they settle.
 
 ### IV. System Architecture and Integration
 

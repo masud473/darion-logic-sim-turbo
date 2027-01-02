@@ -1,0 +1,51 @@
+system,start,end,commit,status,step,detail,known_as,known_source
+Working out a gate,2025-12-19,2025-12-21,73e3c92,dropped,Ask all inputs again,"By recursion, every time an output is read",Counting inputs,"Schuler 1972, Maurer 1994"
+Working out a gate,2025-12-21,2026-01-22,0ceea0f,step,Two sets of inputs,Those at 0 and those at 1; only changes move,Counting inputs,"Schuler 1972, Maurer 1994"
+Working out a gate,2026-01-22,2026-09-07,3b18c88,step,"Counts, not sets","How many at 1, at 0, unknown, error",Counting inputs,"Schuler 1972, Maurer 1994"
+Working out a gate,2026-09-07,2026-09-21,c2e8822,step,Two counts,How many at 0 and at 1,Counting inputs,"Schuler 1972, Maurer 1994"
+Working out a gate,2026-09-20,2026-10-02,531defa,dropped,"No count, read all inputs","Test branch, 1.2x slower",Counting inputs,"Schuler 1972, Maurer 1994"
+Working out a gate,2026-09-21,2026-10-01,be4cc9f,step,One count,Each gate type counts only the value it needs,Counting inputs,"Schuler 1972, Maurer 1994"
+Working out a gate,2026-10-01,,dcc60e2,today,One formula for all gates,"count, mask, invert (SIMA)",Counting inputs,"Schuler 1972, Maurer 1994"
+Passing a change on,2025-12-21,2026-01-09,0ceea0f,step,Recursion,Each gate calls the next one,"Only follow what changes, in waves",Ulrich 1969
+Passing a change on,2026-01-09,2026-02-17,0163efc,step,A queue,"First in, first out","Only follow what changes, in waves",Ulrich 1969
+Passing a change on,2026-02-17,2026-02-20,47b7f73,dropped,Depth-first stack,Given up after three days,"Only follow what changes, in waves",Ulrich 1969
+Passing a change on,2026-02-20,2026-09-03,8c93b87,step,Waves,"Two lists; one mark per gate, so it waits only once","Only follow what changes, in waves",Ulrich 1969
+Passing a change on,2026-09-03,,d4d52aa,today,Waves without branches,Queueing by arithmetic instead of an if,"Only follow what changes, in waves",Ulrich 1969
+Loops that never settle,2025-12-23,2025-12-24,76d03a5,dropped,Cut the wire,Breaks the loop the user drew,A limit from the size of the circuit,Bryant 1981
+Loops that never settle,2025-12-31,2026-01-03,212d8ca,dropped,Parity and fallback,Undo the wire that made the loop,A limit from the size of the circuit,Bryant 1981
+Loops that never settle,2026-01-03,2026-04-04,93b8819,dropped,Mark it as error,Everything behind the loop is dead,A limit from the size of the circuit,Bryant 1981
+Loops that never settle,2026-01-09,2026-02-20,0163efc,dropped,Changed twice = loop,False alarms on circuits without loops,A limit from the size of the circuit,Bryant 1981
+Loops that never settle,2026-02-20,2026-10-14,8c93b87,step,Count the waves,Stop after as many waves as gates,A limit from the size of the circuit,Bryant 1981
+Loops that never settle,2026-04-04,,04aefae,today,Go on with gate delays,"At the limit, no error: 0 and 1 stay usable",A limit from the size of the circuit,Bryant 1981
+Loops that never settle,2026-10-14,,c1d996d,today,V+1 or 2V waves,V+1 is proved for circuits without loops,A limit from the size of the circuit,Bryant 1981
+Where the data lives,2025-12-19,2026-01-05,73e3c92,step,Objects found by name,Every step is a dictionary lookup,Layout made for the cache,Chilimbi 1999
+Where the data lives,2026-01-05,2026-02-04,dcf513b,step,Direct links,Objects point to each other,Layout made for the cache,Chilimbi 1999
+Where the data lives,2026-02-04,2026-02-12,39aa525,step,Compiled classes,Python code moved to Cython,Layout made for the cache,Chilimbi 1999
+Where the data lives,2026-02-12,2026-03-17,bf90ee9,step,Wires as C++ records,Python left the inner loop,Layout made for the cache,Chilimbi 1999
+Where the data lives,2026-02-26,2026-02-27,cb922c8,dropped,PyPy,"Failed, no numbers kept",Layout made for the cache,Chilimbi 1999
+Where the data lives,2026-03-17,2026-11-20,702f465,step,All gates in one flat list,Objects are only a front for the user,Layout made for the cache,Chilimbi 1999
+Where the data lives,2026-11-20,,9b7e95d,today,Wires in one block,In the order of the gates,Layout made for the cache,Chilimbi 1999
+Sorted pass,2026-03-21,2026-04-23,975e511,step,Sort the gates in memory,Only to help the cache,Gates sorted by level,LECSIM 1990
+Sorted pass,2026-04-23,2026-08-16,d90348c,step,One pass over all gates,Called sweep(),Gates sorted by level,LECSIM 1990
+Sorted pass,2026-08-11,2026-08-15,5dac1d8,dropped,Sort from the outputs,Lost to the sort from the inputs,Gates sorted by level,LECSIM 1990
+Sorted pass,2026-08-16,2026-10-01,d2dda8b,step,Skip unchanged gates,Changes that go backwards finish in waves,Gates sorted by level,LECSIM 1990
+Sorted pass,2026-10-01,,dcc60e2,today,Two orders,"One for waves, one for the sweep",Gates sorted by level,LECSIM 1990
+Sorted pass,2026-12-22,2026-12-31,8ae1dc2,dropped,"Clock-first order, bitmap","Far fewer wrong answers, but not faster than waves",Gates sorted by level,LECSIM 1990
+Time and delays,2026-03-29,2026-04-08,0a822a5,dropped,"One by one, no time",Only to show oscillation,Event queue sorted by time,"Ulrich 1969, Abramovici 1990"
+Time and delays,2026-04-06,2026-08-11,bfd25d4,step,Queue sorted by time,One delay per gate type,Event queue sorted by time,"Ulrich 1969, Abramovici 1990"
+Time and delays,2026-08-11,2026-10-21,5dac1d8,step,Short pulses vanish,Delay also grows with inputs and fan-out,Event queue sorted by time,"Ulrich 1969, Abramovici 1990"
+Time and delays,2026-10-21,2026-12-24,d11f1f0,step,Relative delays,From rules for real transistors,Event queue sorted by time,"Ulrich 1969, Abramovici 1990"
+Time and delays,2026-12-24,2027-01-02,b5dffd6,step,Delays in picoseconds,Taken from a cell library,Event queue sorted by time,"Ulrich 1969, Abramovici 1990"
+Time and delays,2027-01-02,,78dad4c,today,A rise takes 10% longer,Ends ties that flipped for ever,Event queue sorted by time,"Ulrich 1969, Abramovici 1990"
+Flip-flops,2025-12-21,2026-02-20,0ceea0f,step,Built from gates,Possible once changes were pushed,Ready-made flip-flops,Every HDL simulator
+Flip-flops,2026-01-17,2026-02-20,5f57c6f,dropped,A mode of its own,The user had to choose it,Ready-made flip-flops,Every HDL simulator
+Flip-flops,2026-02-20,,8c93b87,today,Same engine for all,No mode needed,Ready-made flip-flops,Every HDL simulator
+Flip-flops,2026-03-29,2026-04-30,0a822a5,dropped,Own mode again,Taken out a second time,Ready-made flip-flops,Every HDL simulator
+Flip-flops,2026-11-20,,9b7e95d,today,Macros (prototype),One flip-flop as one gate; delay still missing,Ready-made flip-flops,Every HDL simulator
+Checking the answers,2025-12-21,2026-02-08,5af27f9,step,Truth tables,"In the tool, for small circuits",Compare with a trusted simulator,Usual practice
+Checking the answers,2026-02-08,2026-04-16,85875cb,step,Own test suite,Small circuits with known answers,Compare with a trusted simulator,Usual practice
+Checking the answers,2026-04-16,2026-08-11,3a8517e,step,Public test circuits,ISCAS benchmark set,Compare with a trusted simulator,Usual practice
+Checking the answers,2026-08-11,,5dac1d8,today,Against Icarus,"Same inputs, every output compared",Compare with a trusted simulator,Usual practice
+Checking the answers,2026-08-11,2026-08-24,5dac1d8,dropped,Against Logisim,"Inaccurate, tied to its window",Compare with a trusted simulator,Usual practice
+Checking the answers,2026-09-07,,8845993,today,And Verilator,Later also the state of every flip-flop,Compare with a trusted simulator,Usual practice
+Checking the answers,2026-12-31,,8ae1dc2,today,Simulated chips,200 to 300 with random delays show which answers are safe,Compare with a trusted simulator,Usual practice

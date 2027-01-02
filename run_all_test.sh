@@ -33,6 +33,7 @@ python src/benchmark.py EPFL_mammoth_parsed --optimize --vector 50 --warmup 10 -
 # python master_test.py iscas89 --vectors 10000 --limit 5
 
 
+cd ..   # the lines below use paths from the repository root
 python tests/master_test.py tests/ISCAS85 --skip-verify 
 python tests/master_test.py tests/EPFL_parsed --skip-verify 
 python tests/master_test.py tests/EPFL_large_parsed --vectors 500 --no-engine --skip-verify

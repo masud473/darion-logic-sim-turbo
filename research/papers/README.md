@@ -28,6 +28,9 @@ What each paper means for our claims: `../Related_Works.md`, section 0.
 | `1998-patent-5784593-process-levelization.pdf` | Breaking loops, repeating with a limit | Relevant parts |
 | `2001-patent-6223141-levelized-netlist.pdf` | Levelized netlist simulation | Skimmed |
 | `2006-patent-7076416-design-nodes.pdf` | Clock logic first in the order | Relevant parts |
+| `Digital Systems and Testable Design.pdf` (Abramovici, Breuer, Friedman 1990; scan without text) | The textbook: counting, one-pass and two-pass simulation, cancelling, limits, many patterns in a word | Chapter 3 in large part, parts of chapter 5 |
+| `MIT-LCS-TR-259.pdf` (Bryant 1981; scan) | Limit from the network size; deciding at the gate's turn | Pages 153-161, 169-178 |
+| `Principles of Verifiable RTL Design ...pdf` (Bening, Foster) | Old fixed limits | Pages 72, 85 |
 | `1996-riepe-ravel-xl.pdf` | Ravel-XL (TVLSI 1996): latches ordered by clock phase, as ready-made parts | Relevant parts (ordering, latches, feedback, limits) |
 
 The patent PDFs are scans without text. Google Patents has the text.
@@ -38,7 +41,7 @@ Most useful first. "Free" means it opens in a normal browser; automatic download
 
 | # | Paper | Why | Where |
 |---|---|---|---|
-| 0 | **Gouders and Kaibel, PARIS, ICCAD 1991, pages 542-545** | **Closest work to the 512-row method (current task): many patterns at once on sequential circuits; only the abstract was read** | Library: search the title on IEEE Xplore |
+| 0 | **Gouders and Kaibel, PARIS, ICCAD 1991, pages 542-545** | Many patterns at once on sequential circuits. Known through Nair's thesis (Virginia Tech 1994); the original was not obtained | Library: search the title on IEEE Xplore |
 | 1 | Wang et al., EPICS, DAC 2025 | Loop groups in sequential circuits; only the abstract was read | University library: <https://doi.org/10.1109/DAC63849.2025.11132928> |
 | 2 | Maurer, report DA-14 on cyclic circuits, University of South Florida, 1991 | Loops in levelized simulation | Search by title or number; may only exist on request |
 | 3 | Dahlgren, VLSI Test Symposium 1997 | Follow-up to the 1996 paper | Library: <https://doi.org/10.1109/VTEST.1997.599460> |
@@ -49,13 +52,14 @@ Most useful first. "Free" means it opens in a normal browser; automatic download
 | 8 | Lin and Jou, feedback vertex sets, ICCD 1999 and TCAD 2000 | Cutting loops with few cuts | Library: <https://doi.org/10.1109/ICCD.1999.808567>, <https://doi.org/10.1109/43.833199> |
 | 9 | Malik, "Analysis of cyclic combinational circuits", TCAD 1994 | Cited, read only second-hand | Library: <https://doi.org/10.1109/43.293952> |
 | 10 | Maurer, "The Shadow Algorithm", TCAD 1993 | Scheduling, cited but not read | Library: <https://doi.org/10.1109/43.240088> |
-| 11 | Abramovici, Breuer and Friedman, *Digital Systems Testing and Testable Design*, simulation chapter | Standard textbook, cited but not read | Library |
+| 11 | IEEE 1364-2005 (Verilog standard), 6.1.3 | Its rule for replacing a scheduled event is older than part 2 and 3 of `propagate()`; read only as quoted by others | Library |
+| 12 | Schuler, "Simulation of NAND Logic", COMPCON 1972 | Origin of counting; cited through Maurer 1994 | Library, not online |
 
-**Already read, but the PDFs are on another computer.** Copy the old `darion_research_papers` folder here: Ulrich 1969, LECSIM (report), Maurer 1994, 1996 and 2000, both Chilimbi 1999 papers, Driesen and Hölzle 1996, Fleurkens 1996.
+**Already read, but the PDFs are on another computer.** Copy the old `darion_research_papers` folder here (Maurer 1994, Schilp and Maurer 1996, and Maurer DATE 2000 are in `scratch/2027-01-02-literature-review/sources/`): Ulrich 1969, LECSIM (report), Maurer 1994, 1996 and 2000, both Chilimbi 1999 papers, Driesen and Hölzle 1996, Fleurkens 1996.
 
 Cited but not read, low priority: Burch 2002 (Logisim), DigitalJS 2019, Driesen and Hölzle 1998.
 
-Not needed: Bryant 1984, Szygenda and Thompson 1975, Riedel and Bruck 2003, Shiple et al. 1996, Maurer's unit-delay paper of 1996, Agrawal and Dally 1989 and 1990.
+Not needed: Bryant 1984, Szygenda and Thompson 1975, Riedel and Bruck 2003, Shiple et al. 1996, Agrawal and Dally 1989 and 1990.
 
 ## Adding a paper
 

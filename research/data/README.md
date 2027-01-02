@@ -18,7 +18,7 @@
 ## Added 2026-12-31
 - `gate_order_later.csv`: orders made after the table above, on the same 16,551 circuits with the same rule. The 1 circuit left with the final design has no fixed answer. `optimize()` was not timed for these three.
 - `gate_order_first_round.csv`: the orders of 2026-12-28 (`Sweep_Methods.md` 22.6c): kinds of circuit, out of 570, with at least one wrong result. Another collection (271,373 circuits, only those where `propagate()` is right), so not comparable with the other files.
-- `gate_order_final_check.csv`: four methods on the 212,460 new circuits of the final check (`scratch/2026-12-31-final-check/out/gen`). Counts every result that differs from the expected value, races included. Only the 2,518 of the final design were judged: 0 real errors by the rule, 36 doubtful.
+- `gate_order_final_check.csv`: four methods on the 212,460 new circuits of the final check (`scratch/2026-12-31-final-check/out/gen`). Counts every result that differs from the expected value, races included. All 2,518 of the final design were judged (0 real errors by the rule, 36 doubtful), and 400 of each other method (`Design_Notes.md` section 5).
 - "current design" in the older files is the design of 2026-12-30 before its last changes, not the final design (`Design_Notes.md` section 5).
 
 **Plain names used in the charts** (`research/figures/gate_order_tradeoff.py`, local):
@@ -37,3 +37,20 @@
 | loop search | Searches loops of any length |
 | design of 2026-12-30 | Design of 30 December |
 | final design | FINAL DESIGN |
+
+# Many tests at once: every circuit at every row length (2027-01-01)
+`row_length.csv`: 46 circuits with waves, the 31 without flops also with the plain sweep, 64 to 32,768 tests per gate. Made by `scratch/2027-01-01-all-rows` (local; heat maps and bar charts are there). Separate test programs, not the engine.
+
+`ns_per_test`: time per test, mean of 2 rounds (`hyp` 1), the faster of two code styles. `values_mb`: memory for all gate values. `gate_runs_per_gate`: how often a gate ran per step. `round_gap_pct`: difference between rounds. `wrong`: wrong answers, 0 everywhere. ISCAS-89 circuits have flops built from gates.
+
+Limits: one computer (Ryzen 7 9700X, 32 MB shared cache), one core, random inputs, loading and the checking of outputs not included.
+
+# How each part of the simulator changed (2027-01-02)
+`evolution.csv`: 50 steps in 8 parts, December 2025 to January 2027, from the git history. Drawn by `research/figures/evolution.py` (local).
+
+`start`: date of `commit`, where the step first appears. `end`: when something else took its place; empty = in use today. `status`: `step` (later improved), `today`, `dropped` (given up). `known_as`, `known_source`: the known idea this part ended at, and where it was published; sources in `Related_Works.md`.
+
+- **Papers came later.** The first paper named anywhere in the repository is in a commit of 2026-10-17 (Ulrich, Maurer, Bryant, LECSIM, Chilimbi). 43 of the 50 steps are older. This shows when the papers entered the project. It cannot show what the author had heard of before.
+- "Clock-first order, bitmap" was made in `scratch/` from 2026-12-22 and written up in `8ae1dc2`; it never was in the engine.
+- The reasons in `detail` come from the code and the commit messages. Speeds were not measured at the time.
+- "Changed twice = loop" was run again on 2027-01-02 with the engine of `3e1ded0`: false alarm on a loop-free circuit of 3 gates, in one of two wiring orders (`scratch/2027-01-02-history/false_loop.py`, local).
